@@ -2081,9 +2081,19 @@ const isPiece = (n) => PIECE_TYPES.includes(n.split('.').pop().toLowerCase());
 let piezas = [];
 idbGet('piezas').then((l) => { piezas = l || []; }).catch(() => {});
 const pieceNames = () => [...new Set([...piezas, ...ref.mac.filter(isPiece)])];
+// Las gafas a veces dan el archivo sin su extensión (o con otro nombre): se mira por dentro qué es.
+function sniffPiece(buf) {
+  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096)));
+  if (head.startsWith('Kaydara FBX Binary') || /^\s*;\s*FBX/.test(head)) return 'fbx';
+  if (head.startsWith('glTF')) return 'glb';
+  if (/^\s*(v|vn|vt|f|o|g|mtllib|#)\s/m.test(head) && /^v\s+-?[\d.]/m.test(head)) return 'obj';
+  return null;
+}
 async function importPiece(file) {
-  if (!isPiece(file.name)) return toast(t('Solo FBX, OBJ o GLB'), 4000);
-  const name = file.name.replace(/[^\w .-]/g, '_'), buf = await file.arrayBuffer();
+  const buf = await file.arrayBuffer(), kind = sniffPiece(buf);
+  if (!kind) return toast(t('Solo FBX, OBJ o GLB') + ` (${file.name || '?'}, ${(buf.byteLength / 1e6).toFixed(2)} MB)`, 8000);
+  let name = (file.name || 'pieza').replace(/[^\w .-]/g, '_');
+  if (!name.toLowerCase().endsWith('.' + kind)) name = name.replace(/\.[^.]*$/, '') + '.' + kind;
   if (await addPiece(name, buf)) {
     try {
       await idbSet('pieza:' + name, buf);
@@ -2108,7 +2118,7 @@ async function addPiece(name, buf) {
   let d;
   try { d = await parsePiece(name, buf); } catch (e) {
     console.warn('Pieza', name, e);
-    toast(t('No he podido abrir {0}', name), 5000);
+    toast(t('No he podido abrir {0}', name) + ` (${(buf.byteLength / 1e6).toFixed(2)} MB · ${e.message || e})`, 9000);
     return false;
   }
   const L = new Layer(brushRes(), 'empty', { name: name.replace(/\.[^.]+$/, '').slice(0, 24), color: d.base });
