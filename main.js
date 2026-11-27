@@ -2075,17 +2075,44 @@ async function importRef(file) {
 // girar, escalar y exportar; lo que añadas con barro va en otra capa. «A vóxel» la pasa a plastilina
 // (con sus colores) si un día quieres esculpirla; deshacer la devuelve a malla.
 const pieceData = (d) => ({ positions: d.positions.slice(), normals: d.normals?.slice() ?? null, colors: d.colors.slice(), quads: d.quads.slice() });
+// Las piezas importadas se quedan guardadas en este dispositivo, para traerlas otra vez desde las
+// gafas (dentro de VR no se pueden elegir archivos). Las del Mac (carpeta referencias) también.
+const isPiece = (n) => PIECE_TYPES.includes(n.split('.').pop().toLowerCase());
+let piezas = [];
+idbGet('piezas').then((l) => { piezas = l || []; }).catch(() => {});
+const pieceNames = () => [...new Set([...piezas, ...ref.mac.filter(isPiece)])];
 async function importPiece(file) {
-  if (!PIECE_TYPES.includes(file.name.split('.').pop().toLowerCase())) return toast(t('Solo FBX, OBJ o GLB'), 4000);
-  if (merge) return mergeBusy();
-  toast(t('Abriendo {0}…', file.name), 20000);
-  let d;
-  try { d = await parsePiece(file.name, await file.arrayBuffer()); } catch (e) {
-    console.warn('Pieza', file.name, e);
-    return toast(t('No he podido abrir {0}', file.name), 5000);
+  if (!isPiece(file.name)) return toast(t('Solo FBX, OBJ o GLB'), 4000);
+  const name = file.name.replace(/[^\w .-]/g, '_'), buf = await file.arrayBuffer();
+  if (await addPiece(name, buf)) {
+    try {
+      await idbSet('pieza:' + name, buf);
+      if (!piezas.includes(name)) { piezas.unshift(name); await idbSet('piezas', piezas); }
+    } catch {}
   }
-  const L = new Layer(brushRes(), 'empty', { name: file.name.replace(/\.[^.]+$/, '').slice(0, 24), color: d.base });
-  L.imported = { name: file.name, ...d };
+}
+async function importSavedPiece(name) {
+  try {
+    let buf = await idbGet('pieza:' + name).catch(() => null);
+    if (!buf) {
+      const r = await fetch(API + '/api/ref?name=' + encodeURIComponent(name));
+      if (!r.ok) throw new Error('mac');
+      buf = await r.arrayBuffer();
+    }
+    await addPiece(name, buf);
+  } catch { toast(t('No he podido abrir {0}', name), 5000); }
+}
+async function addPiece(name, buf) {
+  if (merge) { mergeBusy(); return false; }
+  toast(t('Abriendo {0}…', name), 20000);
+  let d;
+  try { d = await parsePiece(name, buf); } catch (e) {
+    console.warn('Pieza', name, e);
+    toast(t('No he podido abrir {0}', name), 5000);
+    return false;
+  }
+  const L = new Layer(brushRes(), 'empty', { name: name.replace(/\.[^.]+$/, '').slice(0, 24), color: d.base });
+  L.imported = { name, ...d };
   L.setRemesh(pieceData(d));
   layers.push(L);
   setActive(L);
@@ -2097,6 +2124,8 @@ async function importPiece(file) {
   const nq = d.quads.length / 4;
   toast(t('{0}: {1} caras, tal cual. Lo que añadas va en otra capa.', L.name, nq.toLocaleString()), 6000);
   if (nq > 300000) toast(t('Esta pieza es muy pesada: puede ir lento en las gafas'), 6000);
+  if (panel3d.visible) drawPanel();
+  return true;
 }
 function pieceToVoxel(L) {
   if (merge || text.job) return mergeBusy();
@@ -2901,7 +2930,7 @@ quadsIn.oninput = () => { state.quads = +quadsIn.value; updateHud(); };
 colorIn.oninput = () => setColor(colorIn.value);
 $('btnPaint').onclick = () => choose('paint');
 $('btnImport').onclick = () => choose('import');
-$('btnPiece').onclick = () => $('filePiece').click();
+$('btnPiece').onclick = $('btnImportObra').onclick = () => $('filePiece').click();
 $('filePiece').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importPiece(f); };
 $('fileRef').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importRef(f); };
 $('refHide').onclick = () => setRefShown(!refRoot.visible);
@@ -4559,7 +4588,7 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
 const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color y capas', CERA.paper], ['obra', 'Obra', CERA.red]]];
 const panelTab = ['brush', 'color'];
-const PANEL_PAGES = { sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
+const PANEL_PAGES = { sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
@@ -4903,8 +4932,8 @@ function buildObraTab() {
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 684, CERA.red));
   W.push({ type: 'label', x: M, y: 48, head: true, text: t('OBRA: {0}', obraName()) + (obraDirty() ? ' •' : ''), size: 30, max: IW });
-  const ow = (IW - 2 * 10) / 3;
-  [['Guardar', () => saveObra()], ['Nueva', newObra], ['Exportar ▸', () => { exportBase(); panelPage = 'export'; drawPanel(); }]]
+  const ow = (IW - 3 * 10) / 4;
+  [['Guardar', () => saveObra()], ['Nueva', newObra], ['Importar ▸', () => { panelPage = 'importar'; drawPanel(); refreshMacRefs(); }], ['Exportar ▸', () => { exportBase(); panelPage = 'export'; drawPanel(); }]]
     .forEach(([l, f], i) => W.push({ type: 'button', x: M + i * (ow + 10), y: 80, w: ow, h: 62, label: l, size: 24, group: 'obra',
       active: () => i === 0 && obraDirty(), onClick: f }));
   W.push({ type: 'label', x: M, y: 176, head: true, text: 'Obras en las gafas', size: 26 });
@@ -5138,6 +5167,19 @@ function buildAnimPage() {
   return W;
 }
 function openRefPage() { panelPage = 'refs'; drawPanel(); refreshMacRefs(); }
+// Página de importar: las piezas ya traídas a estas gafas y las del Mac. Un archivo nuevo se elige
+// en la página (fuera de VR); se prueba también desde aquí por si el navegador deja.
+function buildPiecePage() {
+  const W = [];
+  const M = 32, IW = PW - 2 * M, names = pieceNames().slice(0, 7);
+  W.push(panelBlock(8, 684, CERA.red));
+  pageHead(W, 'Importar');
+  W.push({ type: 'button', x: M, y: 104, w: IW, h: 64, size: 26, fill: CERA.yellow, label: 'Elegir archivo (FBX, OBJ, GLB)', onClick: () => $('filePiece').click() });
+  W.push({ type: 'label', x: M, y: 200, size: 22, wrap: IW, text: 'Entra como malla, tal cual: no se pasa a vóxel. Si el archivo no se abre aquí, sal de las gafas y pulsa «Importar» en la página.' });
+  if (!names.length) W.push({ type: 'label', x: M, y: 300, size: 24, wrap: IW, text: 'Aún no hay piezas. Las que importes se quedan aquí; también salen las de la carpeta referencias del Mac.' });
+  names.forEach((n, i) => W.push({ type: 'button', x: M, y: 262 + i * 60, w: IW, h: 52, size: 24, plain: true, label: n, onClick: () => importSavedPiece(n) }));
+  return W;
+}
 // Página de la referencia: dentro de las gafas no se pueden elegir archivos, así que se elige de la lista.
 function buildRefPage() {
   const W = [];
@@ -7358,5 +7400,5 @@ if (!SPECTATOR) {
 
 buildFavRow();
 updateHud();
-window.__miMedium = { importPiece, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };
