@@ -3773,7 +3773,24 @@ async function startXR(mode) {
   xrSalida.aposta = false;
   botonVolverVR(false);
   try {
-    const session = await navigator.xr.requestSession(mode, { optionalFeatures: ['local-floor', 'hand-tracking'] });
+    // Si la sesión de antes sigue viva (el menú de Meta la deja en pausa, no la cierra), se cierra
+    // primero: si no, las gafas dicen «ya hay una sesión inmersiva activa».
+    const old = renderer.xr.getSession();
+    if (old) {
+      xrSalida.aposta = true;
+      await new Promise((r) => { old.addEventListener('end', r, { once: true }); old.end().catch(r); setTimeout(r, 1500); });
+      xrSalida.aposta = false;
+    }
+    let session;
+    try { session = await navigator.xr.requestSession(mode, { optionalFeatures: ['local-floor', 'hand-tracking'] }); } catch (e) {
+      if (!/already/i.test(e.message)) throw e;
+      // Una sesión que esta página ya no ve: al recargar se libera. Se guarda antes y se vuelve a entrar.
+      microGuardar();
+      toast('Reiniciando para volver a entrar…', 3000);
+      try { localStorage.setItem(VR_KEY, mode); } catch {}
+      setTimeout(() => location.reload(), 600);
+      return;
+    }
     renderer.xr.setReferenceSpaceType('local-floor');
     await renderer.xr.setSession(session);
     // 72 imágenes por segundo: da más tiempo a cada una (14 ms en vez de 11) y va más estable que a 90.
@@ -4807,9 +4824,7 @@ function buildBrushTab() {
   W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Todo ▸', size: 28, onClick: () => { panelPage = 'todo'; drawPanel(); } });
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
-  const fotoGrande = { type: 'button', x: M, y: 572, w: IW, h: 116, size: 52, fill: CERA.yellow, label: 'Foto PNG · Let me out!', onClick: () => fotoPNG() };
-  if (state.lathe || tut?.active) { fotoGrande.y = 640; fotoGrande.h = 52; fotoGrande.size = 28; }
-  W.push(fotoGrande);
+  // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
   if (state.lathe) {
     W.push({ type: 'slider', x: M, y: 590, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
   } else if (tut?.active) {
@@ -7164,6 +7179,14 @@ if (!SPECTATOR) {
 // App instalable que funciona sin internet (ver sw.js).
 if ('serviceWorker' in navigator && window.isSecureContext && !SPECTATOR) {
   navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('sin modo offline:', e.message));
+  // Versión nueva publicada: en cuanto está lista, la página se recarga sola (si no estás dentro de
+  // las gafas). Así basta con abrir la app con internet una vez para tenerla.
+  const habiaVersion = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!habiaVersion || renderer.xr.isPresenting) return;
+    microGuardar();
+    setTimeout(() => location.reload(), 300);
+  });
 } else if (SPECTATOR && 'serviceWorker' in navigator) {
   // El espejo vive en el Mac junto al servidor: siempre el código recién servido, nunca una copia guardada.
   navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
