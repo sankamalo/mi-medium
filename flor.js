@@ -8,7 +8,7 @@ const INK = 0x2b2733;
 const COLORS = {
   // En pastel, a juego con el panel.
   red: 0xf2958b, blue: 0x93adf4, yellow: 0xffdf85, green: 0x9ad8ae, paper: 0xfff8ea,
-  white: 0xffffff, pink: 0xf7b3d2, hand: 0xffd27a,
+  white: 0xffffff, pink: 0xf7b3d2, hand: 0xf3c6a5, lilac: 0xcfc6e4,
 };
 const DEG = Math.PI / 180;
 const RIG_ORDER = 990; // mando y mano se pintan después de la flor, encima de ella
@@ -79,7 +79,8 @@ const vT = new THREE.Vector3(), vA = new THREE.Vector3(), vB = new THREE.Vector3
 const FACE = new THREE.Vector3(0.006, 0.816, -0.578).normalize(); // normal de la cara con los botones
 const SIDE = new THREE.Vector3(1, 0, 0);
 const FWD = new THREE.Vector3().crossVectors(SIDE, FACE); // dentro de la cara, hacia el usuario
-const P_A = new THREE.Vector3(-0.002, 0.008, -0.018);
+// A/X quedaba hundido en el cuerpo (ahí se junta con el mango y la superficie sube): se saca un poco.
+const P_A = new THREE.Vector3(-0.002, 0.008, -0.018).addScaledVector(FACE, 0.0052);
 const P_B = new THREE.Vector3(-0.013, 0.001, -0.028);
 const P_STICK = new THREE.Vector3(0.009, -0.002, -0.032);
 const P_REST = new THREE.Vector3(0.022, 0.011, -0.016);
@@ -121,32 +122,62 @@ function controllerBody(center) {
   return bodyGeo;
 }
 
-function buildController() {
+// Cada pieza que se pulsa tiene su color, el mismo en los dos mandos (así se explica de fuera:
+// «aprieta el rojo», «el verde»): gatillo rojo, agarre azul, A/X amarillo, B/Y verde, stick rosa.
+// El cuerpo y el aro van en crema y lila para no confundirse con ninguno.
+export const CONTROL_COLORS = { trigger: COLORS.red, squeeze: COLORS.blue, a: COLORS.yellow, b: COLORS.green, stick: COLORS.pink };
+const letterTex = new Map();
+function letterMesh(ch) {
+  if (!letterTex.has(ch)) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#2b2733';
+    g.font = '700 50px Kanit, system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(ch, 32, 36);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    letterTex.set(ch, new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+  }
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.0105, 0.0105), letterTex.get(ch));
+  m.position.z = 0.0039;
+  m.userData.letter = true;
+  return m;
+}
+function buildController(handedness = 'right') {
   const g = new THREE.Group();
   const center = P_A.clone().add(P_B).add(P_STICK).multiplyScalar(1 / 3);
-  const body = piece(controllerBody(center), COLORS.blue);
+  const body = piece(controllerBody(center), COLORS.paper);
   const faceQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(SIDE, vA.copy(FWD).negate(), FACE));
-  const band = piece(new THREE.TorusGeometry(0.0195, 0.0032, 12, 32), COLORS.yellow);
+  const band = piece(new THREE.TorusGeometry(0.0195, 0.0032, 12, 32), COLORS.lilac);
   band.position.set(0.0105, 0.004, 0.058);
   band.rotation.x = 0.06;
   const trigger = piece(new THREE.CapsuleGeometry(0.0095, 0.012, 6, 18), COLORS.red);
   trigger.position.copy(P_TRIGGER);
   trigger.rotation.set(0.5, 0, 0);
-  const squeeze = piece(ellipsoid(0.006, 0.012, 0.015, 24, 18), COLORS.yellow);
+  const squeeze = piece(ellipsoid(0.006, 0.012, 0.015, 24, 18), COLORS.blue);
   squeeze.position.copy(P_SQUEEZE);
-  const btn = (p, hex) => {
-    const b = piece(ellipsoid(0.0064, 0.0064, 0.0034, 20, 12), hex);
+  // Botones con su letra (A y B a la derecha, X e Y a la izquierda, como en el mando de verdad).
+  // El mando izquierdo es el derecho en espejo: la letra se vuelve a dar la vuelta para leerse bien.
+  const left = handedness === 'left';
+  const btn = (p, hex, ch) => {
+    const b = piece(ellipsoid(0.0076, 0.0076, 0.0036, 20, 12), hex);
     b.position.copy(p);
     b.quaternion.copy(faceQ);
+    const l = letterMesh(ch);
+    if (left) l.scale.x = -1;
+    b.add(l);
     return b;
   };
-  const a = btn(P_A, COLORS.yellow), b = btn(P_B, COLORS.green);
+  const a = btn(P_A, COLORS.yellow, left ? 'X' : 'A'), b = btn(P_B, COLORS.green, left ? 'Y' : 'B');
   const stick = new THREE.Group();
   stick.position.copy(P_STICK).addScaledVector(FACE, -0.013);
   stick.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(SIDE, FACE, FWD));
   const stick0 = stick.quaternion.clone();
   const shaft = piece(new THREE.CylinderGeometry(0.004, 0.0055, 0.015, 16).translate(0, 0.0075, 0), COLORS.white, null);
-  const cap = piece(ellipsoid(0.0098, 0.004, 0.0098, 24, 12), COLORS.red);
+  const cap = piece(ellipsoid(0.0098, 0.004, 0.0098, 24, 12), COLORS.pink);
   cap.position.y = 0.0155;
   stick.add(shaft, cap);
   g.add(body, band, trigger, squeeze, a, b, stick);
@@ -383,7 +414,7 @@ export function createControllerRig(handedness) {
   const inner = new THREE.Group();
   if (handedness === 'left') inner.scale.x = -1;
   group.add(inner);
-  const ctl = buildController();
+  const ctl = buildController(handedness);
   inner.add(ctl.group);
 
   // Postura de modelado: dedos abiertos, pulgar levantado.
@@ -422,7 +453,7 @@ export function createControllerRig(handedness) {
   // Ya modelada: los dedos vuelven a su sitio sobre el mando.
   hand.fingers.forEach((f) => f.base.rotation.set(0, f.def.tilt * DEG, 0));
 
-  group.traverse((o) => { if (o.isMesh) o.renderOrder = RIG_ORDER; });
+  group.traverse((o) => { if (o.isMesh) o.renderOrder = o.userData.letter ? RIG_ORDER + 1 : RIG_ORDER; });
 
   // El pulgar busca lo que el mando diga que toca.
   const thumb = new THREE.Vector3().copy(P_REST).addScaledVector(FACE, 0.014);
@@ -461,7 +492,8 @@ export function createControllerRig(handedness) {
     else if (b[4]?.touched || b[4]?.pressed) goal.copy(P_A).addScaledVector(FACE, 0.0095);
     else if (b[5]?.touched || b[5]?.pressed) goal.copy(P_B).addScaledVector(FACE, 0.0095);
     else if (b[6]?.touched) goal.copy(P_REST).addScaledVector(FACE, 0.006);
-    else goal.copy(P_STICK).addScaledVector(SIDE, 0.012).addScaledVector(FWD, 0.012).addScaledVector(FACE, 0.024);
+    // Sin tocar nada, el pulgar descansa en su sitio (al lado), sin tapar A/X ni B/Y.
+    else goal.copy(P_REST).addScaledVector(SIDE, 0.006).addScaledVector(FACE, 0.012);
     thumb.lerp(goal, k);
 
     poseThumb(hand, thumb, elbow);

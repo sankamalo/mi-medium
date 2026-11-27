@@ -9,7 +9,7 @@ import { createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from 
 import { CanvasPanel, CERA, kanit, mali } from './panel.js';
 import { parseModel, refType, REF_TYPES } from './referencia.js';
 import { STAMPS, addOwnStamp, removeOwnStamp, stampFromGrid, stampThumb } from './sellos.js';
-import { Live, fetchBlob, pack, unpack, API, server, checkServer } from './live.js';
+import { Live, fetchBlob, pack, unpack, API, server, checkServer, CLIENT_ID } from './live.js';
 import { idbGet, idbSet, idbDel, idbKeys } from './store.js';
 import { remeshSDF, bakeMesh, meshArea, subdivideQuads } from './remesh.js';
 import { createWebcam, calibUI } from './camara.js';
@@ -21,13 +21,15 @@ import { OPCIONES } from './anadir.js';
 import { Receptor } from './llamada.js';
 import { looksBlack, findSheet, flattenSheet } from './hoja.js';
 import { Tutorial } from './tutorial.js';
-import { HandRig, handGlow } from './manosxr.js';
+import { HandRig, handGlow, FINGER_COLORS } from './manosxr.js';
+import { parsePiece, PIECE_TYPES, meshField } from './pieza.js';
 
 const RES_STEPS = [64, 96, 128, 192, 256, 320, 384, 512];
-// Con manos (lo que usa la gente que llega nueva) la primera bola es ligera: se puede jugar al instante.
+// Inicio estándar (pedido por Sanka, 2026-11-21): la bola del principio y el pincel van siempre a 128³,
+// el tercer nivel de calidad, con manos o con mandos. Ver inicioEstandar().
 let handsFirst = true;
 try { handsFirst = localStorage.getItem('plastilinaControl') !== 'pads'; } catch {}
-const DEFAULT_RES = handsFirst ? 192 : 320;
+const DEFAULT_RES = 128;
 const CHUNK = 32;
 const B_PAD = 8; // margen al comparar trozos de malla entre fotogramas
 // Hasta dónde puede crecer el espacio de una capa, en muestras por lado (unos 6 m a resolución 320).
@@ -45,6 +47,12 @@ const PALETTE = [
 ];
 
 const params = new URLSearchParams(location.search);
+// Modo sencillo (2026-11-22, para la gente del evento): en las gafas no hay flor, solo se esculpe con la
+// bola, y el panel es pequeño (simetría, deshacer, tamaño, colores y capas). X o Y: abre y cierra el panel;
+// mantener X o Y con el gatillo: borra. «＋ Todo el menú» vuelve al panel de siempre. Al abrir la app
+// siempre empieza en sencillo. Esta es la versión de Sanka (2026-11-27): empieza con todo el menú.
+// La del evento está aparte, en app-evento/ (se arranca con «Plastilina Evento.command»).
+let sencillo = false;
 const SPECTATOR = params.has('ver');      // Mac: espejo para grabar
 const FORCE_EMIT = params.has('emitir');  // pruebas: emitir sin estar en las gafas
 sfx.muted = SPECTATOR;
@@ -687,7 +695,7 @@ const layerById = (id) => layers.find((L) => L.id === id);
 
 function setActive(L) {
   active = L;
-  state.brushRes = L.grid.res;
+  state.brushRes = sencillo ? DEFAULT_RES : L.grid.res;
   showLayerRow(L);
   if (!L.visible) L.visible = true;
   paintOnion();
@@ -1349,7 +1357,7 @@ let tut = null;
 // Una capa con remesh se queda tal cual: para volver a esculpirla hay que convertirla a propósito.
 function remeshLocked(L = active) {
   if (!L.remesh) return false;
-  toast(t('{0} tiene remesh: pulsa «A vóxel» para esculpirla', L.name));
+  toast(L.imported ? t('{0} es una pieza importada: pulsa «A vóxel» para esculpirla', L.name) : t('{0} tiene remesh: pulsa «A vóxel» para esculpirla', L.name));
   sfx.play('dial', { semi: -5 });
   return true;
 }
@@ -1357,6 +1365,7 @@ function toVoxel(L = active) {
   if (!L.remesh) return;
   if (L.text) return textToVoxel(L);
   if (L.shape) return shapeToVoxel(L);
+  if (L.imported) return pieceToVoxel(L);
   L.clearRemesh();
   L.version++;
   noteEdit();
@@ -1794,6 +1803,16 @@ function setRes(n) {
 }
 function layerForStroke() {
   const n = brushRes();
+  // Añadir sobre una pieza importada: el barro va a una capa de vóxel aparte y la pieza no se toca.
+  if (active.imported && active.remesh && activeTool() === 'add' && !state.invert) {
+    const clayL = [...layers].reverse().find((L) => L.grid.res === n && L.visible && !L.remesh && !L.busy && L.frames.length === 1);
+    if (clayL) return setActive(clayL);
+    const L = new Layer(n, 'empty');
+    layers.push(L);
+    setActive(L);
+    live.structure();
+    return toast(t('La pieza no cambia: el barro va en {0}', L.name));
+  }
   if (active.grid.res === n || activeTool() !== 'add' || state.invert) return;
   const same = [...layers].reverse().find((L) => L.grid.res === n && L.visible && !L.remesh && !L.busy && L.frames.length === 1);
   if (same) return setActive(same);
@@ -2051,6 +2070,42 @@ async function importRef(file) {
   if (server.ok) fetch(API + '/api/ref?name=' + encodeURIComponent(name), { method: 'POST', body: buf }).catch(() => {});
   await showRef(name);
 }
+// ---------- Pieza importada ----------
+// Un FBX, OBJ o GLB entra como capa de malla, tal cual viene: no se pasa a vóxel. Se puede mover,
+// girar, escalar y exportar; lo que añadas con barro va en otra capa. «A vóxel» la pasa a plastilina
+// (con sus colores) si un día quieres esculpirla; deshacer la devuelve a malla.
+const pieceData = (d) => ({ positions: d.positions.slice(), normals: d.normals?.slice() ?? null, colors: d.colors.slice(), quads: d.quads.slice() });
+async function importPiece(file) {
+  if (!PIECE_TYPES.includes(file.name.split('.').pop().toLowerCase())) return toast(t('Solo FBX, OBJ o GLB'), 4000);
+  if (merge) return mergeBusy();
+  toast(t('Abriendo {0}…', file.name), 20000);
+  let d;
+  try { d = await parsePiece(file.name, await file.arrayBuffer()); } catch (e) {
+    console.warn('Pieza', file.name, e);
+    return toast(t('No he podido abrir {0}', file.name), 5000);
+  }
+  const L = new Layer(brushRes(), 'empty', { name: file.name.replace(/\.[^.]+$/, '').slice(0, 24), color: d.base });
+  L.imported = { name: file.name, ...d };
+  L.setRemesh(pieceData(d));
+  layers.push(L);
+  setActive(L);
+  noteEdit();
+  updateHud();
+  drawPanel();
+  live.structure();
+  sfx.play('pop');
+  const nq = d.quads.length / 4;
+  toast(t('{0}: {1} caras, tal cual. Lo que añadas va en otra capa.', L.name, nq.toLocaleString()), 6000);
+  if (nq > 300000) toast(t('Esta pieza es muy pesada: puede ir lento en las gafas'), 6000);
+}
+function pieceToVoxel(L) {
+  if (merge || text.job) return mergeBusy();
+  if (L.frames.length > 1 || L.busy) return;
+  const d = L.remesh.data, res = Math.max(L.grid.res, TEXT_RES);
+  toast(t('{0}: pasando a vóxel…', L.name), 4000);
+  runMerge([L], res, 'Pasando a vóxel', () => t('{0}: ya es plastilina (deshacer la devuelve a malla)', L.name), { textBack: true, makeJob: (m) => fieldVoxelJob(m, meshField(d.positions, d.quads, d.colors), res) });
+}
+
 async function dropRef(name) {
   if (ref.name === name) { clearRef(); saveRefState(); }
   ref.list = ref.list.filter((n) => n !== name);
@@ -2344,6 +2399,7 @@ setInterval(() => {
   loadStep = step;
 }, 5000);
 async function remeshLayer(L) {
+  if (!L.remesh) L.imported = null; // ya es plastilina: el remesh no la devuelve a pieza
   if (L.frames.length > 1) return toast('Las capas con fotogramas no se pueden hacer remesh');
   if (L.busy) return toast('Ya está haciendo remesh…');
   // Una capa grande tarda: se dice cuánto (aprendido de la última vez) y hace falta pulsar otra vez.
@@ -2390,6 +2446,7 @@ async function bakeRemesh(L, low, ver = L.version, size = state.bakeSize) {
 
 // ---------- Remesh con QuadriFlow en Blender (en el Mac) ----------
 async function remeshBlender(L) {
+  if (!L.remesh) L.imported = null;
   if (L.busy) return toast('Ya está haciendo remesh…');
   const mesh = L.merged();
   if (!mesh.quads.length) return toast('La capa está vacía');
@@ -2445,11 +2502,12 @@ function exportBase() {
 async function exportMeshes() {
   const target = exportTarget();
   if (!target) return exportObjects();
-  const list = layers.filter((L) => L.visible).map((L) => ({ L, mesh: L.merged() })).filter((x) => x.mesh.quads.length);
+  const list = layers.filter((L) => L.visible).map((L) => ({ L, mesh: L.imported && L.remesh ? L.remesh.data : L.merged() })).filter((x) => x.mesh.quads.length);
   list.forEach((x) => { x.area = meshArea(x.mesh.positions, x.mesh.quads); });
   const total = list.reduce((a, x) => a + x.area * x.L.f.s ** 2, 0) || 1, out = [];
   for (const { L, area, mesh } of list) {
     const prog = (stage, f) => toast(`${L.name} · ${t(stage)}… ${Math.round(f * 100)}%`, 3000);
+    if (L.imported && L.remesh) { out.push({ name: L.name.replace(/[^\w-]+/g, '_'), mesh: placedMesh(L, L.remesh.data), bake: null }); continue; }
     const want = Math.max(100, Math.round((target * area * L.f.s ** 2) / total)), have = mesh.quads.length / 4;
     // Bajar: malla nueva. Subir por encima de la rejilla: partir cada quad en cuatro las veces que haga falta.
     let low;
@@ -2605,7 +2663,11 @@ function fotoCapture() {
   const view = inXR ? renderer.xr.getCamera() : camera;
   view.updateMatrixWorld(true);
   const eye = new THREE.Vector3().setFromMatrixPosition(view.matrixWorld);
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(view.getWorldQuaternion(new THREE.Quaternion()));
+  // Arriba de la foto: el del mundo, para que no salga torcida si la cabeza está ladeada
+  // (solo si se mira casi en vertical se usa el de la cabeza).
+  const up = new THREE.Vector3(0, 1, 0);
+  { const d = sphere.center.clone().sub(eye).normalize();
+    if (Math.abs(d.y) > 0.92) up.set(0, 1, 0).applyQuaternion(view.getWorldQuaternion(new THREE.Quaternion())); }
   let dist = eye.distanceTo(sphere.center);
   if (dist < sphere.radius * 1.05) { // demasiado cerca: se echa atrás en la misma dirección
     const dir = eye.clone().sub(sphere.center).normalize();
@@ -2684,12 +2746,56 @@ function fotoCapture() {
   out.getContext('2d').drawImage(full, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
   return out;
 }
+// Cuenta atrás de la foto: al pulsar el botón la persona está mirando el menú, no su bicho.
+// Se le dan 3 segundos para mirarlo y la foto sale desde donde está la cabeza al llegar a 0.
+// Los números flotan arriba del centro de la vista (no tapan el bicho y no salen en la foto).
+const FOTO_ESPERA = 3;
+const cuentaCanvas = document.createElement('canvas');
+cuentaCanvas.width = cuentaCanvas.height = 256;
+const cuentaTex = new THREE.CanvasTexture(cuentaCanvas);
+cuentaTex.colorSpace = THREE.SRGBColorSpace;
+const cuenta3d = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16),
+  new THREE.MeshBasicMaterial({ map: cuentaTex, transparent: true, depthTest: false, depthWrite: false }));
+cuenta3d.renderOrder = 999;
+cuenta3d.visible = false;
+scene.add(cuenta3d);
+function cuentaDibujar(n) {
+  const g = cuentaCanvas.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = 'rgba(14,15,19,0.55)';
+  g.beginPath(); g.arc(128, 128, 120, 0, Math.PI * 2); g.fill();
+  g.fillStyle = n ? '#ffd84a' : '#ffffff';
+  g.font = '800 150px system-ui, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(n ? String(n) : '📷', 128, 136);
+  cuentaTex.needsUpdate = true;
+}
+function cuentaColocar() {
+  const view = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  view.updateMatrixWorld(true);
+  const q = view.getWorldQuaternion(new THREE.Quaternion());
+  const p = new THREE.Vector3().setFromMatrixPosition(view.matrixWorld);
+  cuenta3d.position.copy(p).add(new THREE.Vector3(0, 0.2, -0.75).applyQuaternion(q));
+  cuenta3d.quaternion.copy(q);
+}
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 async function fotoPNG() {
   if (fotoBusy) return;
   fotoBusy = true;
   try {
+    toast(t('Mira a tu bicho: la foto sale en {0} s', FOTO_ESPERA), FOTO_ESPERA * 1000);
+    cuenta3d.visible = true;
+    for (let n = FOTO_ESPERA; n > 0; n--) {
+      cuentaDibujar(n);
+      // se recoloca varias veces por segundo: sigue a la cabeza mientras la persona se gira
+      for (let k = 0; k < 10; k++) { cuentaColocar(); await esperar(100); }
+      sfx.play('tick', { vol: 1 });
+    }
+    cuentaDibujar(0);
+    cuentaColocar();
     const canvas = fotoCapture();
-    if (!canvas) return toast('No hay nada visible que fotografiar');
+    setTimeout(() => { cuenta3d.visible = false; }, 450);
+    if (!canvas) { cuenta3d.visible = false; return toast('No hay nada visible que fotografiar'); }
     sfx.play('pop');
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
     const name = exportName().replace('plastilina_', 'bicho_') + '.png';
@@ -2710,6 +2816,7 @@ async function fotoPNG() {
     toast(t('Foto descargada: {0}', name), 4000);
   } catch (e) {
     console.error(e);
+    cuenta3d.visible = false;
     toast(t('La foto falló: {0}', e.message));
   } finally {
     fotoBusy = false;
@@ -2732,7 +2839,7 @@ async function shareModel() {
   }
   if (!objects.length) return toast('No hay nada visible que exportar');
   // El menú de compartir no se puede abrir dentro de la vista inmersiva: se sale primero.
-  if (renderer.xr.isPresenting) await renderer.xr.getSession().end();
+  if (renderer.xr.isPresenting) { xrSalida.aposta = true; await renderer.xr.getSession().end(); }
   const base = exportName();
   const baked = objects.some((o) => o.bake);
   let files;
@@ -2794,6 +2901,8 @@ quadsIn.oninput = () => { state.quads = +quadsIn.value; updateHud(); };
 colorIn.oninput = () => setColor(colorIn.value);
 $('btnPaint').onclick = () => choose('paint');
 $('btnImport').onclick = () => choose('import');
+$('btnPiece').onclick = () => $('filePiece').click();
+$('filePiece').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importPiece(f); };
 $('fileRef').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importRef(f); };
 $('refHide').onclick = () => setRefShown(!refRoot.visible);
 $('refSize').oninput = (e) => setRefSize(tToRefSize(+e.target.value));
@@ -3607,7 +3716,23 @@ setControl(control);
 btnAR.onclick = () => startXR('immersive-ar');
 btnVR.onclick = () => startXR('immersive-vr');
 
+// Si las gafas cierran la VR solas (por ejemplo, el sensor de la cara deja de notar a la persona
+// un momento), sale un botón enorme para volver a entrar con un solo clic. La obra sigue ahí.
+const xrSalida = { aposta: false, modo: 'immersive-vr' };
+const VR_KEY = 'plastilinaEnVR'; // se apunta al entrar en VR y se borra al salir a propósito
+function botonVolverVR(ver) {
+  const b = $('volverVR');
+  if (!b) return;
+  b.hidden = !ver;
+  if (ver) { const h = $('hud'); if (h) h.scrollTop = 0; }
+}
+$('volverVR')?.addEventListener('click', () => { botonVolverVR(false); startXR(xrSalida.modo); });
+// Si la página se ha recargado mientras alguien estaba en VR (las gafas la echaron), sale el botón.
+if (!SPECTATOR) { try { const m = localStorage.getItem(VR_KEY); if (m) { xrSalida.modo = m; botonVolverVR(true); } } catch {} }
 async function startXR(mode) {
+  xrSalida.modo = mode;
+  xrSalida.aposta = false;
+  botonVolverVR(false);
   try {
     const session = await navigator.xr.requestSession(mode, { optionalFeatures: ['local-floor', 'hand-tracking'] });
     renderer.xr.setReferenceSpaceType('local-floor');
@@ -3624,7 +3749,15 @@ async function startXR(mode) {
     xr.followSnap = true;
     hud3d.visible = true;
     live.structure();
+    try { localStorage.setItem(VR_KEY, mode); } catch {}
+    // Microguardado: si se abre el menú de Meta o las gafas cierran la VR, se guarda al momento.
+    session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') microGuardar(); });
     session.addEventListener('end', () => {
+      console.warn('[VR] la sesión se ha cerrado', xrSalida.aposta ? '(a propósito)' : '(la han cerrado las gafas)');
+      microGuardar();
+      if (!xrSalida.aposta && !SPECTATOR) botonVolverVR(true);
+      else { try { localStorage.removeItem(VR_KEY); } catch {} }
+      xrSalida.aposta = false;
       bg.ar = bg.arSession = false;
       applyBg();
       model.position.set(0, 0, 0);
@@ -3641,6 +3774,7 @@ async function startXR(mode) {
   } catch (e) {
     console.error(e);
     toast(t('No se pudo entrar en las gafas: {0}', e.message));
+    try { if (localStorage.getItem(VR_KEY)) botonVolverVR(true); } catch {}
   }
 }
 
@@ -3950,7 +4084,7 @@ function* fieldVoxelJob(m, f, res) {
   const steps = g.buildSteps((x, y, z) => f.at(x, y, z, g.band * 1.5), (bx, by, bz) => {
     const d = f.at(at(bx), at(by), at(bz), b + g.band);
     return d > b ? 1 : d < -b ? -1 : 0;
-  });
+  }, f.color && ((x, y, z) => f.color(x, y, z, g.band * 2)));
   m.grid = g;
   for (const p of steps) {
     m.p = p;
@@ -4003,7 +4137,7 @@ function buildTextTab() {
 // ---------- Formas paramétricas ----------
 // Una capa con una caja, pirámide o cuña: la malla es la forma tal cual (una caja son 6 caras). Se edita
 // cogiendo sus tiradores: amarillo = esquina, azul = arista, rojo = cara. «A vóxel» la pasa a plastilina.
-const rebuildParam = (L) => (L.text ? buildText(L) : buildShape(L));
+const rebuildParam = (L) => (L.text ? buildText(L) : L.imported ? L.setRemesh(pieceData(L.imported)) : buildShape(L));
 const SHAPE_NAMES = { box: 'Caja', pyramid: 'Pirámide', wedge: 'Cuña' };
 const HANDLE_LOOK = {
   vertex: [new THREE.BoxGeometry(1, 1, 1), CERA.yellow],
@@ -4431,6 +4565,7 @@ const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
 const PANEL_TAB_PAGES = { brush: buildBrushTab, tech: buildTechTab, text: buildTextTab, shapes: buildShapesTab, color: buildColorTab, obra: buildObraTab };
 function buildPanel() {
+  if (sencillo) return buildSencillo();
   const W = [];
   const put = (list, pane) => {
     // El último bloque llega hasta abajo: las dos columnas acaban igual.
@@ -4452,7 +4587,7 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 176 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 176 + 208 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
       type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color,
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
@@ -4467,7 +4602,70 @@ function buildPanel() {
     }));
   });
   W.push({ type: 'button', x: CW - 8 - 168, y: 12, w: 168, h: TAB_H - 20, size: 24, label: xr.panelPinned ? 'A la mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
+  W.push({ type: 'button', x: CW - 8 - 168 - 8 - 200, y: 12, w: 200, h: TAB_H - 20, size: 24, fill: CERA.yellow, label: '− Sencillo', onClick: () => setSencillo(true) });
   return W;
+}
+// El panel sencillo: solo la mitad izquierda del panel (la otra queda transparente y no se puede tocar).
+function buildSencillo() {
+  const W = [];
+  const M = 32, IW = PW - 2 * M, hw = (IW - 12) / 2;
+  W.push({ type: 'block', x: 8, y: 8, w: PW - 16, h: CH - 16, color: CERA.paper });
+  W.push({ type: 'button', x: M, y: 28, w: hw, h: 92, size: 36, label: 'Simetría', active: () => symOn(), onClick: () => choose('sym') });
+  W.push({ type: 'button', x: M + hw + 12, y: 28, w: hw, h: 92, size: 36, label: '↶ Deshacer', onClick: () => undo() });
+  W.push({
+    type: 'slider', x: M, y: 168, w: IW, h: 30, label: 'Tamaño',
+    get: () => radiusToT(state.radius), set: (v) => (state.radius = tToRadius(v)),
+    text: () => Math.round(state.radius * 1000) / 10 + '',
+  });
+  W.push({ type: 'label', x: M, y: 246, head: true, text: 'COLOR', size: 28 });
+  W.push({ type: 'swatch', plus: true, x: PW - M - 48, y: 216, w: 48, h: 48, color: CERA.white, active: () => wheelPanel.visible,
+    onClick: () => { wheelPanel.visible = !wheelPanel.visible; if (wheelPanel.visible) placeWheelMark(state.color); } });
+  const sw = (IW - 7 * 8) / 8;
+  PALETTE.forEach((hex, i) => W.push({
+    type: 'swatch', x: M + (i % 8) * (sw + 8), y: 270 + Math.floor(i / 8) * (sw + 8), w: sw, h: sw,
+    color: hex, active: () => state.color === hex, onClick: () => setColor(hex),
+  }));
+  const yl = 476, rows = 3;
+  W.push({ type: 'label', x: M, y: yl, head: true, text: 'CAPAS', size: 28 });
+  W.push({ type: 'button', x: PW - M - 150, y: yl - 28, w: 150, h: 52, label: '+ Capa', size: 24, onClick: newLayer });
+  if (layers.length > rows) {
+    W.push({ type: 'button', x: PW - M - 150 - 8 - 70, y: yl - 28, w: 70, h: 52, label: '▼', size: 24, plain: true, onClick: () => scrollLayers(1) });
+    W.push({ type: 'button', x: PW - M - 150 - 16 - 140, y: yl - 28, w: 70, h: 52, label: '▲', size: 24, plain: true, onClick: () => scrollLayers(-1) });
+  }
+  const first = Math.max(0, Math.min(layerTop ?? Infinity, layers.length - rows));
+  layers.slice(first, first + rows).forEach((L, i) => {
+    const y = yl + 34 + i * 60;
+    W.push({ type: 'button', x: M, y, w: IW - 96, h: 52, label: L.name, plain: true, dot: L.color, size: 24, active: () => L === active, onClick: () => setActive(L) });
+    W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 52, label: L.visible ? 'Ver' : '—', size: 20, onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
+  });
+  W.push({ type: 'label', x: M, y: CH - 50, size: 20, max: IW - 230, text: 'X / Y: menú · mantén X o Y + gatillo: borrar' });
+  W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, label: '＋ Todo el menú', onClick: () => setSencillo(false) });
+  return W;
+}
+// Cambia entre el panel sencillo y el de siempre. El panel 3D mide lo mismo; en sencillo solo se usa
+// su mitad izquierda, así que la rueda de color, las esquinas y el botón de la foto se colocan en ella.
+function setSencillo(on) {
+  sencillo = on;
+  panelPage = 'main';
+  if (on) {
+    leaveClayTool();
+    state.tool = 'add';
+    state.shape = 'sphere';
+    state.brushRes = DEFAULT_RES;
+    if (xr.menuOpen) closeFlower(false);
+  }
+  placeSencillo();
+  updateHud();
+  drawPanel();
+}
+function placeSencillo() {
+  const off = sencillo ? -PANEL_W / 4 : 0, half = sencillo ? PANEL_W / 4 : PANEL_W / 2;
+  panelGrips.forEach((g, i) => {
+    const x = i % 2 ? 1 : -1;
+    g.position.x = off + x * half + x * 0.008;
+  });
+  wheelPanel.position.x = off + half + WHEEL_SIZE / 2 + 0.012;
+  fotoBtn.position.x = off;
 }
 // ---------- Lo que más usas ----------
 // Se cuenta solo en estas gafas (o este Mac) y no sale de aquí. Los botones de «Lo que más usas» se fijan
@@ -4569,13 +4767,17 @@ function buildBrushTab() {
   const tw2 = (IW - 10) / 2;
   W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Todo ▸', size: 28, onClick: () => { panelPage = 'todo'; drawPanel(); } });
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
+  // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
+  const fotoGrande = { type: 'button', x: M, y: 572, w: IW, h: 116, size: 52, fill: CERA.yellow, label: 'Foto PNG · Let me out!', onClick: () => fotoPNG() };
+  if (state.lathe || tut?.active) { fotoGrande.y = 640; fotoGrande.h = 52; fotoGrande.size = 28; }
+  W.push(fotoGrande);
   if (state.lathe) {
-    W.push({ type: 'slider', x: M, y: 606, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
+    W.push({ type: 'slider', x: M, y: 590, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
   } else if (tut?.active) {
     const bw = (IW - 10) / 2;
-    W.push({ type: 'button', x: M, y: 576, w: bw, h: 54, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
-    W.push({ type: 'button', x: M + bw + 10, y: 576, w: bw, h: 54, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
-  } else W.push({ type: 'label', x: M, y: 600, size: 20, wrap: IW, text: 'Estos botones se ordenan solos con lo que más usas, cada vez que abres la app.' });
+    W.push({ type: 'button', x: M, y: 574, w: bw, h: 54, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
+    W.push({ type: 'button', x: M + bw + 10, y: 574, w: bw, h: 54, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
+  }
   return W;
 }
 // Todo lo del pincel, como estaba antes.
@@ -4713,7 +4915,7 @@ function buildObraTab() {
     label: `${o.name} · ${fmtDate(o.date)}`, active: () => o.id === obraId,
     onClick: async () => { await openObra(o.id); drawPanel(); },
   }));
-  W.push({ type: 'label', x: M, y: 662, size: 20, max: IW, text: 'Abrir otra guarda antes la actual' });
+  W.push({ type: 'button', x: M, y: 640, w: IW, h: 56, size: 30, fill: CERA.yellow, label: 'Foto PNG · Let me out!', onClick: () => fotoPNG() });
   return W;
 }
 // Técnico, por grupos: la malla, lo que se ve, los archivos y los ajustes.
@@ -4976,6 +5178,7 @@ function changeLang(l) {
 function drawPanel() {
   panel.draw();
   panelTex.needsUpdate = true;
+  if (!SPECTATOR) sendPanelImage();
 }
 
 const xr = {
@@ -5231,12 +5434,27 @@ function xrFrame(dt) {
       gpL.hapticActuators?.[0]?.pulse?.(0.7, 50);
     }
     xr.dupPrev = lTrigger;
-    const soft = lTrigger && !moveOp.L && !handL; // con manos, el pellizco izquierdo abre la flor
+    const soft = lTrigger && !moveOp.L && !handL && !sencillo; // con manos, el pellizco izquierdo abre la flor
     if (soft !== state.smoothHold) { state.smoothHold = soft; updateHud(); }
     // Manos: mantener el pellizco izquierdo invierte la herramienta (Añadir quita…), como el botón X.
-    const inv = !!gpL.buttons[4]?.pressed || handInv, Y = !!gpL.buttons[5]?.pressed;
+    let inv = !!gpL.buttons[4]?.pressed || handInv;
+    const Y = !!gpL.buttons[5]?.pressed;
+    // Sencillo: X o Y, un toque corto abre o cierra el panel; mantenido, el gatillo borra.
+    if (sencillo && !handL) {
+      const xy = !!gpL.buttons[4]?.pressed || Y;
+      if (xy && !xr.xyPrev) { xr.xyT = 0; xr.xyUsed = false; }
+      if (xy) { xr.xyT += dt; if (xr.stroking) xr.xyUsed = true; }
+      if (!xy && xr.xyPrev && xr.xyT < 0.35 && !xr.xyUsed) {
+        panel3d.visible = !panel3d.visible;
+        sfx.play(panel3d.visible ? 'open' : 'close', { pan: -0.2 });
+        if (panel3d.visible) drawPanel();
+      }
+      xr.xyPrev = xy;
+      inv = xy;
+    }
     if (inv !== state.invert) { state.invert = inv; updateHud(); }
-    if (handL) {
+    if (sencillo && !handL) { /* Y ya no deshace: hay botón en el panel y el stick ← */ }
+    else if (handL) {
       // Manos: un toque deshace al momento. Un segundo toque enseguida lo convierte en rehacer:
       // devuelve lo que acaba de deshacer y rehace un paso más.
       xr.undoWait = Math.max(0, (xr.undoWait || 0) - dt);
@@ -5286,6 +5504,9 @@ function xrFrame(dt) {
   let trig = gpR.buttons[0]?.value || 0;
   let trigDown = trig > 0.5;
   const ax = gpR.axes[2] || 0, ay = gpR.axes[3] || 0;
+
+  // El botón fijo de Foto PNG va antes que todo: si apuntas a él, el gatillo es para él.
+  if (fotoBtnFrame(right, trigDown)) { trig = 0; trigDown = false; }
 
   // Panel izquierdo abierto: el mando derecho apunta con un rayo.
   if (panel3d.visible && !xr.stroking) {
@@ -5351,7 +5572,8 @@ function xrFrame(dt) {
       return;
     }
     if (xr.wheelHex) wheelPointer({ x: 0.5, y: 0.5 }, false);
-    const hit = panelRay.intersectObject(panel3d, false)[0];
+    let hit = panelRay.intersectObject(panel3d, false)[0];
+    if (hit && sencillo && hit.uv.x > 0.5) hit = null;
     if (hit) {
       ray.visible = true;
       ray.scale.z = hit.distance;
@@ -5376,7 +5598,7 @@ function xrFrame(dt) {
   const ab = !!(gpR.buttons[4]?.pressed || (btnB && !bPlays));
   if (bPlays && btnB && !xr.bPrev) setPlaying(!anim.playing);
   xr.bPrev = btnB;
-  if (!xr.menuOpen) {
+  if (!xr.menuOpen && !sencillo) {
     if (rStick && !xr.rStickPrev) openFlower(tipW, 'toggle');
     else if (ab && !xr.menuPrev) openFlower(tipW, 'hold');
     else if (lTap && !moveOp.L) openFlower(tipW, 'toggle');
@@ -5748,9 +5970,173 @@ const live = {
       model: [...model.position.toArray(), ...model.quaternion.toArray(), model.scale.x],
       cursor: cursor.visible ? [...cursor.position.toArray(), state.radius, '#' + cursor.material.color.getHexString()] : null,
       bg: bg.ar ? 'ar' : 'vr',
+      ...mirrorExtras(tr),
     });
   },
 };
+
+// ---------- Botón fijo «Foto PNG · Let me out!» (gafas) ----------
+// Siempre a la vista, abajo y delante de ti, fuera de los menús: no se puede esconder. Sigue tu
+// cabeza con calma (solo cuando giras bastante). Se pulsa apuntando con el mando derecho (o la mano)
+// y apretando el gatillo / pellizco. Es lo que hay que decir a quien termina: «dale a Foto PNG».
+const fotoBtnCanvas = document.createElement('canvas');
+fotoBtnCanvas.width = 1024; fotoBtnCanvas.height = 224;
+const fotoBtnTex = new THREE.CanvasTexture(fotoBtnCanvas);
+fotoBtnTex.colorSpace = THREE.SRGBColorSpace;
+function drawFotoBtn(hover) {
+  const g = fotoBtnCanvas.getContext('2d'), W = 1024, H = 224;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#2b2733';
+  g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, (H - 12) / 2); g.fill();
+  g.fillStyle = hover ? '#fff1b8' : '#ffdf85';
+  g.beginPath(); g.roundRect(20, 20, W - 40, H - 40, (H - 40) / 2); g.fill();
+  // cámara de fotos dibujada (sin depender de emojis)
+  g.fillStyle = '#2b2733';
+  g.beginPath(); g.roundRect(70, 70, 120, 88, 18); g.fill();
+  g.fillRect(100, 56, 44, 20);
+  g.fillStyle = hover ? '#fff1b8' : '#ffdf85';
+  g.beginPath(); g.arc(130, 114, 28, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#2b2733';
+  g.beginPath(); g.arc(130, 114, 16, 0, Math.PI * 2); g.fill();
+  g.font = '700 84px Kanit, Mali, system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  g.fillText('Foto PNG · Let me out!', 225, H / 2 + 6, W - 270);
+  fotoBtnTex.needsUpdate = true;
+}
+drawFotoBtn(false);
+const FOTO_BTN_W = 0.36;
+const fotoBtn = new THREE.Mesh(new THREE.PlaneGeometry(FOTO_BTN_W, FOTO_BTN_W * 224 / 1024),
+  new THREE.MeshBasicMaterial({ map: fotoBtnTex, transparent: true, depthTest: false, toneMapped: false }));
+fotoBtn.renderOrder = 1005; // por encima de la escultura: nunca se tapa
+fotoBtn.visible = false;
+fotoBtn.frustumCulled = false;
+const fotoUI = { yaw: null, hover: false, prev: false, until: 0, ray: new THREE.Raycaster() };
+const fotoV = new THREE.Vector3(), fotoE = new THREE.Euler(0, 0, 0, 'YXZ');
+// El botón va pegado debajo del panel de la izquierda: solo se ve cuando el panel está abierto.
+fotoBtn.position.set(0, -PANEL_H / 2 - 0.012 - FOTO_BTN_W * 224 / 1024 / 2, 0.002);
+if (!SPECTATOR) panel3d.add(fotoBtn);
+fotoBtn.visible = true;
+placeSencillo();
+// Devuelve true si el mando derecho está apuntando al botón (entonces el gatillo no esculpe).
+function fotoBtnFrame(right, trigDown) {
+  if (xr.stroking || !panel3d.visible || !right) return false;
+  const aim = right.userData.aim || right;
+  fotoUI.ray.ray.origin.setFromMatrixPosition(aim.matrixWorld);
+  fotoUI.ray.ray.direction.set(0, 0, -1).transformDirection(aim.matrixWorld);
+  const hit = fotoUI.ray.intersectObject(fotoBtn, false)[0];
+  const over = !!hit && hit.distance < 2.5;
+  if (over !== fotoUI.hover) {
+    fotoUI.hover = over;
+    drawFotoBtn(over);
+    fotoBtn.scale.setScalar(over ? 1.08 : 1);
+    if (over) sfx.play('tick', { vol: 0.8 });
+  }
+  if (!over) { fotoUI.prev = trigDown; return false; }
+  ray.visible = true;
+  ray.scale.z = hit.distance;
+  if (trigDown && !fotoUI.prev && performance.now() > fotoUI.until) {
+    fotoUI.until = performance.now() + 2000;
+    xr.gpR?.hapticActuators?.[0]?.pulse?.(0.8, 60);
+    fotoPNG();
+  }
+  fotoUI.prev = trigDown;
+  if (trigDown) xr.trigLock = true;
+  return true;
+}
+
+// ---------- Lo que ve la persona, para el espejo ----------
+// Además de cabeza y mandos, las gafas mandan el panel (posición y su imagen), la flor, el rayo,
+// los botones de cada mando y las articulaciones de las manos. Así, desde fuera se ve qué toca.
+const HAND_JOINTS = ['wrist',
+  'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip',
+  ...['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'].flatMap((f) =>
+    ['metacarpal', 'phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map((j) => f + '-' + j))];
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const mirTmp = { p: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3() };
+function trS(o) {
+  o.updateMatrixWorld();
+  o.matrixWorld.decompose(mirTmp.p, mirTmp.q, mirTmp.s);
+  return [...mirTmp.p.toArray(), ...mirTmp.q.toArray(), mirTmp.s.x].map((v) => Math.round(v * 10000) / 10000);
+}
+function mirrorExtras() {
+  const out = { fo: state.floor ? 1 : 0 };
+  if (panel3d.visible && panel3d.parent) out.pn = trS(panel3d);
+  if (panel3d.visible && panel3d.parent && fotoBtn.parent === panel3d) out.fb = [...trS(fotoBtn), fotoUI.hover ? 1 : 0];
+  if (ray.visible && ray.parent) {
+    ray.updateMatrixWorld();
+    const a = new THREE.Vector3(0, 0, -0.055).applyMatrix4(ray.matrixWorld);
+    const b = new THREE.Vector3(0, 0, -1).applyMatrix4(ray.matrixWorld);
+    out.ry = [...a.toArray(), ...b.toArray()].map(r3);
+  }
+  if (flower.group.visible) {
+    out.fl = { m: trS(flower.group), h: flower.highlight, s: flower.sub || null, st: !!flower.stampsOpen,
+      pa: Math.round(flower.pAngle || 0), ps: Math.round((flower.pStrength || 0) * 100) / 100, c: state.color };
+    out.fl.s = flower.sub || false;
+  }
+  const ctl = {}, hj = {};
+  ctrls.forEach((c, i) => {
+    const src = c.userData.src;
+    if (!src) return;
+    const side = src.handedness;
+    if (src.hand) {
+      const h = renderer.xr.getHand(i), list = [];
+      for (const name of HAND_JOINTS) {
+        const j = h.joints?.[name];
+        if (!j || !j.visible) return;
+        j.getWorldPosition(mirTmp.p);
+        list.push(r3(mirTmp.p.x), r3(mirTmp.p.y), r3(mirTmp.p.z));
+      }
+      hj[side] = list;
+      return;
+    }
+    const rig = rigs[side], gp = src.gamepad;
+    if (!rig?.group.parent || !gp) return;
+    const b = gp.buttons;
+    const bt = [0, 1, 3, 4, 5, 6].flatMap((k) => [Math.round((b[k]?.value || 0) * 100) / 100, b[k]?.touched ? 1 : 0, b[k]?.pressed ? 1 : 0]);
+    ctl[side] = { g: trS(rig.group), b: bt, a: [Math.round((gp.axes[2] || 0) * 100) / 100, Math.round((gp.axes[3] || 0) * 100) / 100] };
+  });
+  if (Object.keys(ctl).length) out.ctl = ctl;
+  if (Object.keys(hj).length) out.hj = hj;
+  return out;
+}
+// La imagen del panel solo se manda cuando cambia, como mucho unas 4 veces por segundo.
+// Para no frenar las gafas: la imagen se comprime con toBlob (fuera del hilo que dibuja) y se
+// sube por su cuenta, sin pasar por la cola de la pose (si no, la cabeza y los mandos esperaban).
+// Si ya hay una subiendo, se apunta que falta otra y se manda la última al acabar.
+let panelImgT = 0, panelImgTimer = 0, panelImgBusy = false, panelImgAgain = false;
+const panelSmall = document.createElement('canvas');
+function sendPanelImage(force = false) {
+  if (!panel3d.visible || !live.emitting) return; // el panel cerrado al arrancar: no toca live antes de tiempo
+  if (panelImgBusy) { panelImgAgain = true; return; }
+  if (panelImgTimer && !force) return;
+  const wait = force ? 0 : Math.max(0, 250 - (performance.now() - panelImgT));
+  panelImgTimer = setTimeout(panelImageNow, wait);
+}
+function panelImageNow() {
+  panelImgTimer = 0;
+  if (!panel3d.visible || !server.ok) return;
+  panelImgBusy = true;
+  panelImgT = performance.now();
+  const w = 768, h = Math.round(w * panel.canvas.height / panel.canvas.width);
+  if (panelSmall.width !== w) { panelSmall.width = w; panelSmall.height = h; }
+  const g = panelSmall.getContext('2d');
+  g.clearRect(0, 0, w, h);
+  g.drawImage(panel.canvas, 0, 0, w, h);
+  const done = () => {
+    panelImgBusy = false;
+    if (panelImgAgain) { panelImgAgain = false; sendPanelImage(); }
+  };
+  panelSmall.toBlob((blob) => {
+    if (!blob) return done();
+    const fr = new FileReader();
+    fr.onload = () => {
+      fetch(API + '/api/live', { method: 'POST', body: JSON.stringify({ from: CLIENT_ID, msgs: [{ t: 'pimg', d: fr.result }] }) })
+        .catch(() => {}).finally(done);
+    };
+    fr.onerror = done;
+    fr.readAsDataURL(blob);
+  }, 'image/webp', 0.7);
+}
 
 // Lado espectador: aplica los mensajes en orden (los binarios se descargan antes de seguir).
 const inbox = [];
@@ -5758,7 +6144,7 @@ let inboxBusy = false;
 async function onLiveMessage(m) {
   if (m.t === 'rtc') return call.rx?.signal(m);
   if (!SPECTATOR) {
-    if (m.t === 'hello' && live.emitting && !live.snapBusy) live.snapshot();
+    if (m.t === 'hello' && live.emitting && !live.snapBusy) { live.snapshot(); sendPanelImage(true); }
     // La calibración de la webcam se sigue desde dentro de las gafas.
     if (m.t === 'cal' && live.emitting) {
       if (m.key) toast(t(m.key, ...(m.args || [])), 6000);
@@ -5767,6 +6153,7 @@ async function onLiveMessage(m) {
     return;
   }
   if (m.t === 'p') { spectatorPose(m); return; }
+  if (m.t === 'pimg') { specPanelImage(m.d); return; }
   inbox.push(m);
   if (inboxBusy) return;
   inboxBusy = true;
@@ -5830,6 +6217,7 @@ function packScene() {
     parts.push(...s.parts);
     if (L.text) lm.text = L.text;
     if (L.shape) lm.shape = L.shape;
+    if (L.imported && L.remesh) lm.imported = L.imported.name;
     if (L.remesh) {
       const d = L.remesh.data;
       lm.remesh = { nv: d.positions.length, nq: d.quads.length, bake: L.remesh.bake ? L.remesh.bake.size : 0 };
@@ -5863,6 +6251,7 @@ function applySnapshot(buf) {
       const colors = new Float32Array(buf.slice(off, off + nv * 4)); off += nv * 4;
       const quads = new Uint32Array(buf.slice(off, off + nq * 4)); off += nq * 4;
       L.setRemesh({ positions, colors, quads });
+      if (lm.imported) L.imported = { name: lm.imported, positions, colors, quads };
       // Las texturas no se guardan (pesan mucho): se vuelven a hornear al abrir.
       if (lm.remesh.bake) {
         const d = L.remesh.data;
@@ -5918,6 +6307,147 @@ const BGS = { oscuro: 0x15171c, croma: 0x00ff00, blanco: 0xf4f4f2, negro: 0x0000
 const webcam = SPECTATOR ? createWebcam({ renderer, scene, camera, toast, api: API, onLayoutReset: fitWindow,
   notify: (key, args, buzz) => live.hub.send({ t: 'cal', key, args, buzz }) }) : null;
 
+// El mando de plastilina de cada lado (el mismo que en las gafas), con los botones que pulsas.
+const specRigs = { left: createControllerRig('left'), right: createControllerRig('right') };
+for (const side in specRigs) {
+  const r = specRigs[side];
+  r.group.visible = false;
+  r.gp = { buttons: Array.from({ length: 7 }, () => ({ value: 0, touched: false, pressed: false })), axes: [0, 0, 0, 0] };
+  avatar.add(r.group);
+}
+// Las manos (modo manos): bolitas en las articulaciones y palitos, cada dedo de su color.
+const SPEC_FINGER = [null, ...Array(4).fill('thumb'), ...['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'].flatMap((f) => Array(5).fill(f))];
+const SPEC_BALL = new THREE.SphereGeometry(1, 12, 8), SPEC_STICK = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+const specSkin = new THREE.MeshStandardMaterial({ color: 0xe8b796, roughness: 0.85 });
+const specFingerMat = {};
+for (const f in FINGER_COLORS) specFingerMat[f] = new THREE.MeshStandardMaterial({ color: FINGER_COLORS[f], roughness: 0.78, emissive: FINGER_COLORS[f], emissiveIntensity: 0.3 });
+function specHand() {
+  const g = new THREE.Group();
+  g.visible = false;
+  const balls = SPEC_FINGER.map((f, i) => {
+    const meta = i >= 5 && (i - 5) % 5 === 0; // metacarpos de los dedos largos: color piel
+    const m = new THREE.Mesh(SPEC_BALL, f && !meta ? specFingerMat[f] : specSkin);
+    m.scale.setScalar(i === 0 ? 0.012 : 0.0075);
+    g.add(m);
+    return m;
+  });
+  const pairs = [];
+  for (let i = 1; i < 25; i++) {
+    const first = i === 1 || (i > 4 && (i - 5) % 5 === 0);
+    pairs.push([first ? 0 : i - 1, i]);
+  }
+  const sticks = pairs.map(([a, b]) => {
+    const m = new THREE.Mesh(SPEC_STICK, specFingerMat[SPEC_FINGER[b]] || specSkin);
+    g.add(m);
+    return [a, b, m];
+  });
+  return { group: g, balls, sticks };
+}
+const specHands = { left: specHand(), right: specHand() };
+avatar.add(specHands.left.group, specHands.right.group);
+const sA = new THREE.Vector3(), sB = new THREE.Vector3(), SPEC_UP = new THREE.Vector3(0, 1, 0);
+function poseSpecHand(h, list) {
+  h.group.visible = !!list;
+  if (!list) return;
+  h.balls.forEach((m, i) => m.position.set(list[i * 3], list[i * 3 + 1], list[i * 3 + 2]));
+  for (const [a, b, m] of h.sticks) {
+    sA.copy(h.balls[a].position);
+    sB.copy(h.balls[b].position);
+    const len = sA.distanceTo(sB);
+    m.position.addVectors(sA, sB).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(SPEC_UP, sB.sub(sA).normalize());
+    m.scale.set(0.005, len, 0.005);
+  }
+}
+// El panel tal como lo ve la persona (imagen que mandan las gafas) y el rayo con el que apunta.
+const specPanelCanvas = document.createElement('canvas');
+const specPanelTex = new THREE.CanvasTexture(specPanelCanvas);
+specPanelTex.colorSpace = THREE.SRGBColorSpace;
+const specPanel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H),
+  new THREE.MeshBasicMaterial({ map: specPanelTex, transparent: true, toneMapped: false }));
+specPanel.visible = false;
+avatar.add(specPanel);
+let specPanelReady = false;
+function specPanelImage(url) {
+  const img = new Image();
+  img.onload = () => {
+    // Mismo tamaño que la anterior: no se cambia el lienzo (cambiarlo obliga a crear la textura de nuevo).
+    if (specPanelCanvas.width !== img.width || specPanelCanvas.height !== img.height) {
+      specPanelCanvas.width = img.width;
+      specPanelCanvas.height = img.height;
+    }
+    const g = specPanelCanvas.getContext('2d');
+    g.clearRect(0, 0, img.width, img.height);
+    g.drawImage(img, 0, 0);
+    specPanelTex.needsUpdate = true;
+    specPanelReady = true;
+  };
+  img.src = url;
+}
+const specRay = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+  new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.9 }));
+specRay.frustumCulled = false;
+specRay.visible = false;
+avatar.add(specRay);
+function applyExtras(m) {
+  const hasNew = 'fo' in m;
+  if (hasNew) state.floor = !!m.fo;
+  for (const side of ['left', 'right']) {
+    const r = specRigs[side], c = m.ctl?.[side];
+    r.group.visible = !!c;
+    if (c) {
+      r.group.position.fromArray(c.g, 0);
+      r.group.quaternion.fromArray(c.g, 3);
+      r.group.scale.setScalar(c.g[7] || 1);
+      [0, 1, 3, 4, 5, 6].forEach((k, i) => {
+        const o = r.gp.buttons[k];
+        o.value = c.b[i * 3]; o.touched = !!c.b[i * 3 + 1]; o.pressed = !!c.b[i * 3 + 2];
+      });
+      r.gp.axes[2] = c.a[0];
+      r.gp.axes[3] = c.a[1];
+    }
+    poseSpecHand(specHands[side], m.hj?.[side] || null);
+  }
+  // Con los mandos o manos de verdad, el palito de antes sobra.
+  if (hasNew) handMeshes.forEach((h) => (h.visible = false));
+  specPanel.visible = !!m.pn && specPanelReady;
+  if (m.pn) {
+    specPanel.position.fromArray(m.pn, 0);
+    specPanel.quaternion.fromArray(m.pn, 3);
+    specPanel.scale.setScalar(m.pn[7] || 1);
+  }
+  // El botón de Foto PNG (debajo del panel), donde lo ve la persona (y encendido si lo está señalando).
+  fotoBtn.visible = !!m.fb;
+  if (m.fb) {
+    if (fotoBtn.parent !== scene) scene.add(fotoBtn);
+    fotoBtn.position.fromArray(m.fb, 0);
+    fotoBtn.quaternion.fromArray(m.fb, 3);
+    fotoBtn.scale.setScalar(m.fb[7] || 1);
+    const hv = !!m.fb[8];
+    if (hv !== fotoUI.hover) { fotoUI.hover = hv; drawFotoBtn(hv); }
+  }
+  specRay.visible = !!m.ry;
+  if (m.ry) {
+    const a = specRay.geometry.attributes.position;
+    a.setXYZ(0, m.ry[0], m.ry[1], m.ry[2]);
+    a.setXYZ(1, m.ry[3], m.ry[4], m.ry[5]);
+    a.needsUpdate = true;
+  }
+  const fl = m.fl;
+  if (fl) {
+    const at = new THREE.Vector3().fromArray(fl.m, 0);
+    if (!flower.group.visible) flower.open(at, camera.position, () => false, at, fl.c || undefined);
+    flower.group.position.copy(at);
+    flower.group.quaternion.fromArray(fl.m, 3);
+    flower.group.scale.setScalar(fl.m[7] || 1);
+    if ((fl.s || false) !== (flower.sub || false)) flower.setSub(fl.s || false);
+    if (!!fl.st !== !!flower.stampsOpen) flower.openStamps(!!fl.st);
+    flower.setHighlight(fl.h || null);
+    flower.pAngle = fl.pa;
+    flower.pStrength = fl.ps;
+  } else if (flower.group.visible) flower.close();
+}
+
 function spectatorPose(m) {
   spec.lastPose = m;
   webcam.push(m);
@@ -5935,6 +6465,7 @@ function applyPose(m) {
     handMeshes[i].visible = !!h;
     if (h) { handMeshes[i].position.fromArray(h, 0); handMeshes[i].quaternion.fromArray(h, 3); }
   });
+  applyExtras(m);
   cursor.visible = !!m.cursor;
   if (m.cursor) {
     cursor.position.fromArray(m.cursor, 0);
@@ -6030,12 +6561,16 @@ function recTimer() {
 function spectatorFrame(dt) {
   const p = spec.lastPose;
   recTimer();
+  for (const side in specRigs) if (specRigs[side].group.visible) specRigs[side].update(specRigs[side].gp, dt);
+  if (flower.group.visible) { flower.update(dt); flower.fired = null; } // se mira, no se elige
+  // El suelo va con la cabeza, como en las gafas (sus líneas se quedan quietas).
+  if (p) floor.position.set(p.head[0], 0, p.head[2]);
   if (spec.view === 'webcam') {
     const d = webcam.delayed();
     if (d) applyPose(d);
     webcam.applyCamera();
     webcam.followPose(d, dt);
-    handMeshes.forEach((h, i) => (h.visible = webcam.showCtrls && !!d?.hands[i]));
+    handMeshes.forEach((h, i) => (h.visible = webcam.showCtrls && !!d?.hands[i] && !('fo' in d)));
     return;
   }
   if (spec.view === 'gafas' && p) {
@@ -6250,28 +6785,77 @@ renderer.setAnimationLoop(() => {
 // ---------- Autoguardado en las gafas (sin Wi-Fi no se pierde nada) ----------
 let savedSig = '';
 const sceneSig = () => active.id + '|' + JSON.stringify(state.look) + '|' + layers.map((L) => [L.id, L.version, L.moves, L.name, L.color, L.visible, !!L.remesh, L.frames.length].join(':')).join('|') + '|' + anim.fps;
+// Cada guardado apunta su hora (escenaT) y, en VR, manda también una copia al Mac (como mucho cada 15 s).
+// Así, si las gafas pierden la pestaña al echar a la persona, al volver se recupera lo más nuevo.
+let ultimoGuardado = performance.now(), ultimaCopiaMac = 0;
+async function guardarEscena(conMac) {
+  const buf = packScene(), now = Date.now();
+  await idbSet('escena', buf);
+  await idbSet('escenaT', now);
+  await idbSet('escenaMeta', { obraId, dirty: obraDirty() });
+  ultimoGuardado = performance.now();
+  if (conMac && server.ok && !SPECTATOR) {
+    ultimaCopiaMac = performance.now();
+    postObra({ id: AUTO_ID, name: t('Autoguardado') }, 'escena', now, buf).catch((e) => console.warn('copia en el Mac', e));
+  }
+}
 async function autosave() {
-  if (sculpting || moveOp.L || layers.some((L) => L.busy) || performance.now() - lastEdit < 6000) return;
+  // En VR: tras 2,5 s sin tocar, o como mucho cada 20 s aunque se esté trabajando sin parar.
+  const quieto = performance.now() - lastEdit >= (renderer.xr.isPresenting ? 2500 : 6000);
+  const viejo = renderer.xr.isPresenting && performance.now() - ultimoGuardado > 20000;
+  if (sculpting || moveOp.L || layers.some((L) => L.busy) || !(quieto || viejo)) return;
   const sig = sceneSig();
   if (sig === savedSig) return;
   try {
-    await idbSet('escena', packScene());
-    await idbSet('escenaMeta', { obraId, dirty: obraDirty() });
+    await guardarEscena(renderer.xr.isPresenting && performance.now() - ultimaCopiaMac > 15000);
     savedSig = sig;
     if (obrasReady) renderObras();
   } catch (e) {
     console.warn('autoguardado', e);
   }
 }
+// Guardado inmediato (sin esperar a que pasen 6 s desde el último toque): al salir de la VR,
+// al abrir el menú de Meta, al ocultar la pestaña o al cerrar la página.
+let microEnCurso = null;
+function microGuardar() {
+  if (SPECTATOR) return Promise.resolve();
+  if (microEnCurso) return microEnCurso;
+  microEnCurso = (async () => {
+    try {
+      for (let i = 0; i < 6 && layers.some((L) => L.busy); i++) await new Promise((r) => setTimeout(r, 150));
+      const sig = sceneSig();
+      if (sig === savedSig) return;
+      await guardarEscena(true);
+      savedSig = sig;
+      console.info('[guardado] microguardado hecho');
+    } catch (e) {
+      console.warn('microguardado', e);
+    } finally { microEnCurso = null; }
+  })();
+  return microEnCurso;
+}
 async function restoreScene() {
   try {
-    const buf = await idbGet('escena');
+    let buf = await idbGet('escena'), desdeMac = false;
+    // Si en el Mac hay una copia más nueva (o en las gafas no hay nada), se coge la del Mac.
+    try {
+      const localT = (await idbGet('escenaT')) || 0;
+      const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 2500);
+      const lista = await (await fetch(API + '/api/obras', { cache: 'no-store', signal: ctl.signal })).json();
+      clearTimeout(tm);
+      const auto = lista.find((o) => o.id === AUTO_ID);
+      if (auto && (!buf || auto.date > localT + 3000)) {
+        const r = await fetch(`${API}/api/obra?id=${AUTO_ID}`, { cache: 'no-store' });
+        if (r.ok) { buf = await r.arrayBuffer(); desdeMac = true; }
+      }
+    } catch {}
     if (!buf) return;
     applySnapshot(buf);
     synced = false;
     savedSig = sceneSig();
     updateHud();
-    toast('Recuperado tu último trabajo');
+    toast(desdeMac ? 'Recuperado tu último trabajo (copia del Mac)' : 'Recuperado tu último trabajo');
+    if (desdeMac) { try { await idbSet('escena', buf); await idbSet('escenaT', Date.now()); } catch {} }
   } catch (e) {
     console.warn('recuperar', e);
   }
@@ -6443,7 +7027,25 @@ async function newObra() {
   await idbSet('escenaMeta', { obraId, dirty: false });
   updateHud();
   live.structure();
+  inicioEstandar();
   toast('Obra nueva (la anterior está guardada)');
+}
+
+// Inicio estándar: al abrir la app, al recargarla y con cada obra nueva, simetría en X puesta
+// (centrada en la bola) y el pincel en el tercer nivel de calidad (128³).
+function inicioEstandar() {
+  leaveClayTool();
+  state.tool = 'add';
+  state.shape = 'sphere';
+  state.sym = true;
+  state.symY = state.symZ = state.radial = state.lathe = false;
+  state.brushRes = DEFAULT_RES;
+  symHinted = true; // sin el aviso de la bola amarilla en cada arranque
+  symFrame.position.set(0, 0, 0);
+  symFrame.quaternion.identity();
+  rebuildSym();
+  updateHud();
+  drawPanel();
 }
 
 async function deleteObra(id) {
@@ -6496,13 +7098,15 @@ async function loadObras() {
 
 if (!SPECTATOR) {
   (params.has('nuevo') ? Promise.resolve() : restoreScene()).then(loadObras).then(() => {
+    inicioEstandar();
     setInterval(autosave, 3000);
     setInterval(syncToMac, 15000);
     setInterval(autoCopy, 120000);
     const whenOnline = (ok) => { if (ok) fetchMacObras().then(syncToMac); };
     server.listeners.push(whenOnline);
     whenOnline(server.ok);
-    addEventListener('visibilitychange', () => document.hidden && autosave());
+    addEventListener('visibilitychange', () => document.hidden && microGuardar());
+    addEventListener('pagehide', () => microGuardar());
   });
 }
 
@@ -6754,5 +7358,5 @@ if (!SPECTATOR) {
 
 buildFavRow();
 updateHud();
-window.__miMedium = { watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { importPiece, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };

@@ -81,8 +81,9 @@ export class CanvasPanel {
     // Los bloques van sobre un fondo negro que solo llega hasta donde acaban: esa es la línea gruesa.
     const blocks = this.widgets.filter((w) => w.type === 'block');
     const bottom = blocks.reduce((b, w) => Math.max(b, w.y + w.h), 0);
+    const right = blocks.reduce((b, w) => Math.max(b, w.x + w.w), 0); // el panel sencillo solo usa la mitad
     g.fillStyle = CERA.ink;
-    box(g, 0, 0, this.w, bottom + 8, 34);
+    box(g, 0, 0, Math.min(this.w, right + 8), bottom + 8, 34);
     g.fill();
     // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
     const sizes = {};
@@ -119,7 +120,7 @@ export class CanvasPanel {
         // Sin apretar lleva una sombra corta; apretado se hunde sobre ella y se pone amarillo.
         const d = on ? 3 : 0, rad = Math.min(18, w.h / 2);
         if (!on && !onInk) { g.fillStyle = CERA.ink; box(g, w.x + 1, w.y + 4, w.w, w.h, rad); g.fill(); }
-        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : CERA.white;
+        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : (w.fill || CERA.white);
         box(g, w.x + 1.5, w.y + d + 1.5, w.w - 3, w.h - 3, rad);
         g.fill();
         g.lineWidth = 3;
