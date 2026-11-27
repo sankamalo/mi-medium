@@ -2845,14 +2845,14 @@ async function fotoPNG() {
         sent = r.ok;
       } catch {}
     }
-    if (sent) return toast(t('Foto en el Mac: exports/fotos/{0}', name), 4000);
+    if (sent) return toast(t('Foto en el Mac: Premios Quirino/VR/{0}', name), 4000);
     // Sin Mac: se descarga aquí.
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    toast(t('Foto descargada: {0}', name), 4000);
+    toast(t('Foto guardada en Descargas: {0}', name), 5000);
   } catch (e) {
     console.error(e);
     cuenta3d.visible = false;
@@ -4954,7 +4954,6 @@ function buildObraTab() {
     label: `${o.name} · ${fmtDate(o.date)}`, active: () => o.id === obraId,
     onClick: async () => { await openObra(o.id); drawPanel(); },
   }));
-  W.push({ type: 'button', x: M, y: 640, w: IW, h: 56, size: 30, fill: CERA.yellow, label: 'Foto PNG · Let me out!', onClick: () => fotoPNG() });
   return W;
 }
 // Técnico, por grupos: la malla, lo que se ve, los archivos y los ajustes.
