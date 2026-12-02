@@ -24,7 +24,8 @@ import { Tutorial } from './tutorial.js';
 import { HandRig, handGlow, FINGER_COLORS } from './manosxr.js';
 import { parsePiece, PIECE_TYPES, meshField } from './pieza.js';
 
-const RES_STEPS = [64, 96, 128, 192, 256, 320, 384, 512];
+// Por encima de 512 (pedido el 2026-12-03 para el premio Drago): más finos, más pesados.
+const RES_STEPS = [64, 96, 128, 192, 256, 320, 384, 512, 640, 768, 1024];
 // Inicio estándar (pedido por Sanka, 2026-11-21): la bola del principio y el pincel van siempre a 128³,
 // el tercer nivel de calidad, con manos o con mandos. Ver inicioEstandar().
 let handsFirst = true;
@@ -4882,7 +4883,7 @@ function buildAllPage() {
   W.push({ type: 'label', x: M, y: 634, size: 22, text: 'Resolución' });
   const rw = (IW - (RES_STEPS.length - 1) * 6) / RES_STEPS.length;
   RES_STEPS.forEach((n, i) => W.push({
-    type: 'button', x: M + i * (rw + 6), y: 650, w: rw, h: 44, label: String(n), plain: true, size: 22, group: 'res',
+    type: 'button', x: M + i * (rw + 6), y: 650, w: rw, h: 44, label: String(n), plain: true, size: n >= 1000 ? 17 : 19, group: 'res',
     active: () => brushRes() === n, onClick: () => setRes(n),
   }));
   return W;
