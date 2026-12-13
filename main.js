@@ -109,17 +109,51 @@ const clay = withLook(new THREE.MeshStandardMaterial({
 }));
 const wireMat = new THREE.LineBasicMaterial({ color: 0x15171c, transparent: true, opacity: 0.5 });
 // Sin caja que marque el centro: con la simetría puesta se ven sus planos y su eje.
-const guideMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false });
+// La simetría tiene que verse bien (la gente no veía dónde estaba el medio): cada plano es una lámina
+// de color translúcida con un marco grueso y una cruz gruesa en el medio. Las líneas del medio se ven
+// también un poco a través de la plastilina, para saber siempre dónde está el centro.
+const SYM_COLOR = 0x36d6ff;
+const guideMat = new THREE.LineBasicMaterial({ color: SYM_COLOR, transparent: true, opacity: 0.9, depthWrite: false });
+const symFillMat = new THREE.MeshBasicMaterial({ color: SYM_COLOR, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false });
+const symBarMat = new THREE.MeshBasicMaterial({ color: SYM_COLOR, transparent: true, opacity: 0.95, depthWrite: false });
+const symMidMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
+const symXrayMat = new THREE.MeshBasicMaterial({ color: SYM_COLOR, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false });
 const guidePlane = (u, v) => {
-  const S = 0.32, p = (a, b) => [u[0] * a + v[0] * b, u[1] * a + v[1] * b, u[2] * a + v[2] * b];
-  const pts = [p(-S, -S), p(S, -S), p(S, -S), p(S, S), p(S, S), p(-S, S), p(-S, S), p(-S, -S), p(-S, 0), p(S, 0), p(0, -S), p(0, S)];
-  return new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3)), guideMat);
+  const S = 0.32, T = 0.0045;
+  const g = new THREE.Group();
+  const n = new THREE.Vector3(...u).cross(new THREE.Vector3(...v));
+  g.matrixAutoUpdate = false;
+  g.matrix.makeBasis(new THREE.Vector3(...u), new THREE.Vector3(...v), n);
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(2 * S, 2 * S), symFillMat);
+  fill.renderOrder = 870;
+  g.add(fill);
+  const bar = (w, h, x, y, mat, ro) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, T), mat);
+    m.position.set(x, y, 0);
+    m.renderOrder = ro;
+    g.add(m);
+    return m;
+  };
+  // marco
+  bar(2 * S + T, T, 0, S, symBarMat, 871); bar(2 * S + T, T, 0, -S, symBarMat, 871);
+  bar(T, 2 * S + T, S, 0, symBarMat, 871); bar(T, 2 * S + T, -S, 0, symBarMat, 871);
+  // cruz del medio: más gruesa y blanca, y su sombra que se ve a través de la plastilina
+  bar(2 * S, T * 1.6, 0, 0, symMidMat, 872); bar(T * 1.6, 2 * S, 0, 0, symMidMat, 872);
+  bar(2 * S, T * 1.6, 0, 0, symXrayMat, 873); bar(T * 1.6, 2 * S, 0, 0, symXrayMat, 873);
+  return g;
 };
 const symGuides = {
   sym: guidePlane([0, 1, 0], [0, 0, 1]),
   symY: guidePlane([1, 0, 0], [0, 0, 1]),
   symZ: guidePlane([1, 0, 0], [0, 1, 0]),
-  radial: new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, -0.4, 0, 0, 0.4, 0], 3)), guideMat),
+  radial: (() => {
+    const g = new THREE.Group();
+    const a = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.8, 10), symMidMat);
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.8, 10), symXrayMat);
+    a.renderOrder = 872; b.renderOrder = 873;
+    g.add(a, b);
+    return g;
+  })(),
 };
 // Todo lo de la simetría cuelga de symFrame: moverlo o girarlo es mover el eje. La bola amarilla es
 // por donde se agarra; se ve siempre, aunque quede dentro de la plastilina.
@@ -3764,7 +3798,46 @@ function botonVolverVR(ver) {
   const b = $('volverVR');
   if (!b) return;
   b.hidden = !ver;
-  if (ver) { const h = $('hud'); if (h) h.scrollTop = 0; }
+}
+// Con el botón puesto no vale ninguna tecla (solo Intro o espacio, que vuelven a la VR).
+addEventListener('keydown', (e) => {
+  const b = $('volverVR');
+  if (!b || b.hidden) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (e.key === 'Enter' || e.key === ' ') b.click();
+}, true);
+
+// Ajustes de la persona (modo sencillo, color, pincel, simetría…): se apuntan mientras está en VR y,
+// si las gafas la echan y la página se recarga, se recuperan tal cual al volver a entrar.
+const AJ_KEY = 'plastilinaAjustesVR';
+const AJ_CAMPOS = ['tool', 'shape', 'radius', 'strength', 'invert', 'sym', 'symY', 'symZ', 'radial', 'radialN', 'lathe', 'latheSpeed', 'color', 'brushRes', 'stamp'];
+function guardarAjustesVR() {
+  if (SPECTATOR) return;
+  try {
+    const st = {};
+    for (const k of AJ_CAMPOS) st[k] = state[k];
+    localStorage.setItem(AJ_KEY, JSON.stringify({
+      t: Date.now(), sencillo, st,
+      sym: { p: symFrame.position.toArray(), q: symFrame.quaternion.toArray() },
+    }));
+  } catch {}
+}
+function recuperarAjustesVR() {
+  let a = null;
+  try { a = JSON.parse(localStorage.getItem(AJ_KEY) || 'null'); } catch {}
+  if (!a || !a.st) return false;
+  try {
+    if (a.sencillo !== sencillo) setSencillo(!!a.sencillo);
+    for (const k of AJ_CAMPOS) if (k in a.st && a.st[k] !== undefined) state[k] = a.st[k];
+    if (a.sym?.p) symFrame.position.fromArray(a.sym.p);
+    if (a.sym?.q) symFrame.quaternion.fromArray(a.sym.q);
+    rebuildSym();
+    placeSencillo();
+    updateHud();
+    drawPanel();
+    console.info('[VR] ajustes recuperados', a);
+    return true;
+  } catch (e) { console.warn('ajustes VR', e); return false; }
 }
 $('volverVR')?.addEventListener('click', () => { botonVolverVR(false); startXR(xrSalida.modo); });
 // Si la página se ha recargado mientras alguien estaba en VR (las gafas la echaron), sale el botón.
@@ -3808,12 +3881,16 @@ async function startXR(mode) {
     live.structure();
     try { localStorage.setItem(VR_KEY, mode); } catch {}
     // Microguardado: si se abre el menú de Meta o las gafas cierran la VR, se guarda al momento.
-    session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') microGuardar(); });
+    session.addEventListener('visibilitychange', () => { if (session.visibilityState !== 'visible') { guardarAjustesVR(); microGuardar(); } });
+    guardarAjustesVR();
+    const ajTimer = setInterval(() => { if (renderer.xr.isPresenting) guardarAjustesVR(); }, 1000);
+    session.addEventListener('end', () => clearInterval(ajTimer), { once: true });
     session.addEventListener('end', () => {
       console.warn('[VR] la sesión se ha cerrado', xrSalida.aposta ? '(a propósito)' : '(la han cerrado las gafas)');
+      if (!xrSalida.aposta) guardarAjustesVR();
       microGuardar();
       if (!xrSalida.aposta && !SPECTATOR) botonVolverVR(true);
-      else { try { localStorage.removeItem(VR_KEY); } catch {} }
+      else { try { localStorage.removeItem(VR_KEY); localStorage.removeItem(AJ_KEY); } catch {} }
       xrSalida.aposta = false;
       bg.ar = bg.arSession = false;
       applyBg();
@@ -4513,7 +4590,7 @@ function mergeBarPaint(p, dt) {
 // ---------- Panel de la mano izquierda (gafas) ----------
 // El panel son dos columnas, cada una con dos pestañas: PW y PANE_H son lo que mide una columna por dentro.
 const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANEL_W = 0.44, PANEL_H = PANEL_W * (CH / CW);
-let delLayerUntil = 0;
+let delLayerUntil = 0, obraNuevaUntil = 0;
 let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta encima de ellas
 const panel = new CanvasPanel(CW, CH, buildPanel);
 panel.onFeel = (kind, w, v) => {
@@ -4684,10 +4761,17 @@ function buildSencillo() {
   }));
   const yl = 476, rows = 3;
   W.push({ type: 'label', x: M, y: yl, head: true, text: 'CAPAS', size: 28 });
-  W.push({ type: 'button', x: PW - M - 150, y: yl - 28, w: 150, h: 52, label: '+ Capa', size: 24, onClick: newLayer });
+  W.push({ type: 'button', x: PW - M - 120, y: yl - 28, w: 120, h: 52, label: '+ Capa', size: 24, onClick: newLayer });
+  // Quitar capa y obra nueva piden un segundo toque (en las gafas no hay ventana de confirmar).
+  const armDel = performance.now() < delLayerUntil;
+  W.push({ type: 'button', x: PW - M - 248, y: yl - 28, w: 120, h: 52, label: armDel ? '¿Seguro?' : '− Capa', size: 22, active: () => armDel, onClick: () => {
+    if (performance.now() < delLayerUntil) { delLayerUntil = 0; deleteLayer(active, false); }
+    else { delLayerUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
+    drawPanel();
+  } });
   if (layers.length > rows) {
-    W.push({ type: 'button', x: PW - M - 150 - 8 - 70, y: yl - 28, w: 70, h: 52, label: '▼', size: 24, plain: true, onClick: () => scrollLayers(1) });
-    W.push({ type: 'button', x: PW - M - 150 - 16 - 140, y: yl - 28, w: 70, h: 52, label: '▲', size: 24, plain: true, onClick: () => scrollLayers(-1) });
+    W.push({ type: 'button', x: PW - M - 248 - 8 - 60, y: yl - 28, w: 60, h: 52, label: '▼', size: 24, plain: true, onClick: () => scrollLayers(1) });
+    W.push({ type: 'button', x: PW - M - 248 - 16 - 120, y: yl - 28, w: 60, h: 52, label: '▲', size: 24, plain: true, onClick: () => scrollLayers(-1) });
   }
   const first = Math.max(0, Math.min(layerTop ?? Infinity, layers.length - rows));
   layers.slice(first, first + rows).forEach((L, i) => {
@@ -4695,7 +4779,14 @@ function buildSencillo() {
     W.push({ type: 'button', x: M, y, w: IW - 96, h: 52, label: L.name, plain: true, dot: L.color, size: 24, active: () => L === active, onClick: () => setActive(L) });
     W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 52, label: L.visible ? 'Ver' : '—', size: 20, onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
   });
-  W.push({ type: 'label', x: M, y: CH - 50, size: 20, max: IW - 230, text: 'X / Y: menú · mantén X o Y + gatillo: borrar' });
+  const armNew = performance.now() < obraNuevaUntil;
+  W.push({ type: 'button', x: M, y: CH - 84, w: 220, h: 60, size: 24, label: armNew ? '¿Seguro?' : '✦ Obra nueva', active: () => armNew, onClick: async () => {
+    if (performance.now() < obraNuevaUntil) { obraNuevaUntil = 0; await newObra(); }
+    else { obraNuevaUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
+    drawPanel();
+  } });
+  W.push({ type: 'label', x: M + 232, y: CH - 62, size: 17, max: IW - 230 - 244, text: 'X / Y: menú' });
+  W.push({ type: 'label', x: M + 232, y: CH - 38, size: 17, max: IW - 230 - 244, text: 'X/Y + gatillo: borrar' });
   W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, label: '＋ Todo el menú', onClick: () => setSencillo(false) });
   return W;
 }
@@ -7166,6 +7257,7 @@ async function loadObras() {
 if (!SPECTATOR) {
   (params.has('nuevo') ? Promise.resolve() : restoreScene()).then(loadObras).then(() => {
     inicioEstandar();
+    try { if (localStorage.getItem(VR_KEY)) recuperarAjustesVR(); } catch {}
     setInterval(autosave, 3000);
     setInterval(syncToMac, 15000);
     setInterval(autoCopy, 120000);
@@ -7433,5 +7525,5 @@ if (!SPECTATOR) {
 
 buildFavRow();
 updateHud();
-window.__miMedium = { importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { get sencillo() { return sencillo; }, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };

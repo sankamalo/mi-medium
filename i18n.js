@@ -184,6 +184,7 @@ const D = {
   'Recuperado tu último trabajo': ['Your last work was restored', 'กู้คืนงานล่าสุดแล้ว'], 'Guardado: {0} (en las gafas)': ['Saved: {0} (on the headset)', 'บันทึกแล้ว: {0} (ในแว่น)'],
   'No se pudo guardar: {0}': ["Couldn't save: {0}", 'บันทึกไม่ได้: {0}'], 'No encuentro esa obra': ["Can't find that work", 'ไม่พบผลงานนั้น'], 'Abierta: {0}': ['Opened: {0}', 'เปิด: {0}'],
   'Obra nueva (la anterior está guardada)': ['New work (the previous one is saved)', 'ผลงานใหม่ (บันทึกงานก่อนหน้าแล้ว)'],
+  '✦ Obra nueva': ['✦ New work', '✦ ผลงานใหม่'], 'X / Y: menú': ['X / Y: menu', 'X / Y: เมนู'], 'X/Y + gatillo: borrar': ['X/Y + trigger: erase', 'X/Y + ไกปืน: ลบ'],
   '¿Borrar {0} de las gafas? No se puede deshacer.': ['Delete {0} from the headset? This cannot be undone.', 'ลบ {0} ออกจากแว่นใช่ไหม? ย้อนกลับไม่ได้'],
   'Nombre de la capa': ['Layer name', 'ชื่อเลเยอร์'], 'Nombre de la obra': ['Work name', 'ชื่อผลงาน'], 'Doble clic para renombrar': ['Double-click to rename', 'ดับเบิลคลิกเพื่อเปลี่ยนชื่อ'],
   'Mostrar / ocultar': ['Show / hide', 'แสดง / ซ่อน'], 'Borrar': ['Delete', 'ลบ'],
