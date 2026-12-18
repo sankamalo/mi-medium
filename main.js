@@ -2688,34 +2688,38 @@ function exportName() {
 let exporting = false;
 async function exportModel() {
   if (exporting) return;
-  // La app instalada desde GitHub sin el Mac a mano: compartir el archivo. Entrando por el
-  // enlace del Mac queda en cola aunque se haya cortado la Wi-Fi.
-  const online = await checkServer();
-  if (!online && !MAC_APP) return shareModel();
   exporting = true;
-  toast('Exportando…');
   try {
+    toast('Comprobando conexión con el Mac…');
+    const online = await checkServer();
+    if (!online && !MAC_APP) {
+      return toast('Mac sin configurar. Abre esta misma web con ?mac=IP_DEL_MAC:8443. Para guardar un archivo usa Compartir → Descargar.', 8000);
+    }
+    toast('Preparando OBJ y GLB…');
     const objects = exportObjects();
     if (!objects.length) throw new Error('nada visible');
     const glb = await buildGLB(objects);
     const obj = await new Blob([toOBJ(objects)]).arrayBuffer();
     // Guardado y exportado van juntos a la carpeta de la obra.
-    await saveObra(false, true);
-    const o = obras.find((x) => x.id === obraId);
+    const o = await saveObra(false, true, true);
+    if (!o) return;
     const stamp = exportName();
     await idbSet(`envio:${stamp}:obj`, { id: o.id, stamp, kind: 'obj', data: obj });
     await idbSet(`envio:${stamp}:glb`, { id: o.id, stamp, kind: 'glb', data: glb });
-    const sent = await syncToMac();
+    // Una sincronización previa puede haber leído la cola antes del nuevo GLB.
+    if (syncing) await syncing;
+    if (online) await syncToMac();
+    const keys = await idbKeys();
+    const sent = !['obj', 'glb'].some(kind => keys.includes(`envio:${stamp}:${kind}`));
     const total = objects.reduce((a, x) => a + x.mesh.quads.length / 4, 0);
     toast(sent ? t('En el Mac, en obras/{0}: {1} capa(s) · {2} quads', o.name, objects.length, total)
-      : t('Guardado en las gafas: irá al Mac cuando se conecte'));
+      : 'En cola en las gafas. Revisa el servidor y la conexión a ' + (API || location.origin), 8000);
   } catch (e) {
     console.error(e);
+    toast('Error al exportar: ' + e.message, 8000);
+  } finally {
     exporting = false;
-    if (e.message === 'nada visible') return toast('No hay nada visible que exportar');
-    return shareModel();
   }
-  exporting = false;
 }
 
 // ---------- Foto PNG (para el mapping: el bicho recortado, sin fondo) ----------
@@ -2950,7 +2954,9 @@ $('shareGo').onclick = async () => {
     await navigator.share({ files: [shareFiles.share], title: 'La Plastilina' });
     $('share').classList.remove('show');
   } catch (e) {
-    if (e.name !== 'AbortError') toast(t('No se pudo compartir: {0}', e.message));
+    if (e.name === 'AbortError') return;
+    $('shareInfo').textContent = 'El visor rechazó Compartir. Pulsa Descargar para guardar el archivo. Para enviarlo por WiFi usa A Blender.';
+    $('shareGo').style.display = 'none';
   }
 };
 $('shareDl').onclick = () => {
@@ -7105,8 +7111,8 @@ async function autoCopy() {
   }
 }
 
-async function saveObra(asNew = false, quiet = false) {
-  if (sculpting) return;
+async function saveObra(asNew = false, quiet = false, deferSync = false) {
+  if (sculpting) { if (deferSync) toast('Suelta el pincel y vuelve a exportar'); return; }
   let o = !asNew && obras.find((x) => x.id === obraId);
   if (!o) {
     const num = Math.max(0, ...obras.map((x) => +(x.name.match(/ (\d+)$/)?.[1] || 0))) + 1;
@@ -7127,12 +7133,15 @@ async function saveObra(asNew = false, quiet = false) {
       sfx.saved();
       toast(t('Guardado: {0} (en las gafas)', o.name));
     }
-    syncToMac().then((sent) => { if (sent && !quiet) toast(t('Guardado: {0} (también en el Mac)', o.name)); });
+    if (!deferSync) syncToMac().then((sent) => { if (sent && !quiet) toast(t('Guardado: {0} (también en el Mac)', o.name)); });
   } catch (e) {
     console.error(e);
     toast(t('No se pudo guardar: {0}', e.message));
+    updateHud();
+    return;
   }
   updateHud();
+  return o;
 }
 
 function resetHistory() {
