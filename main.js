@@ -1964,7 +1964,7 @@ function choose(id) {
     case 'undo': undo(); break;
     case 'remesh': remeshLayer(active); break;
     case 'voxel': toVoxel(); break;
-    case 'export': exportModel(); break;
+    case 'export': blenderButton(); break;
     case 'save': saveObra(); break;
     case 'share': shareModel(); break;
     case 'layerNew': newLayer(); break;
@@ -2685,37 +2685,80 @@ function exportName() {
   return `plastilina_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-let exporting = false;
+let exporting = false, transfers = null, lastTicket = '';
+let exportStatus = 'Envío directo · 91';
+function transferStatus(text) {
+  exportStatus = text;
+  try { if (panel3d.visible) drawPanel(); toast(text, 8000); } catch (err) { console.warn(err); }
+}
+function blenderButton() {
+  if (panel3d.visible) {
+    panelPage = 'export';
+  }
+  exportModel();
+}
+// La cola de modelos no espera a copias de escenas ni a cambios de nombre.
+async function sendModels() {
+  if (SPECTATOR || !server.ok) return;
+  if (transfers) return transfers;
+  transfers = flushModels().finally(() => { transfers = null; });
+  return transfers;
+}
+async function flushModels() {
+  const keys = (await idbKeys()).filter(k => String(k).startsWith('envio:')).sort();
+  for (const key of keys) {
+    const e = await idbGet(key);
+    if (!e) continue;
+    const o = obras.find(x => x.id === e.id) || { id:e.id, name:e.name || 'Obra' };
+    const current = e.stamp === lastTicket;
+    try {
+      if (current) transferStatus('Enviando ' + e.kind.toUpperCase() + ' · ' + o.name);
+      await postObra(o, e.kind, e.date || o.date || 0, e.data, e.stamp);
+      await idbDel(key);
+      if (current) transferStatus('Mac recibió ' + e.kind.toUpperCase() + ' · ' + o.name);
+    } catch (err) {
+      if (current) transferStatus(e.kind.toUpperCase() + ' en cola · ' + err.message);
+      console.warn('Modelo pendiente', key, err);
+    }
+  }
+}
 async function exportModel() {
-  if (exporting) return;
-  // La app instalada desde GitHub sin el Mac a mano: compartir el archivo. Entrando por el
-  // enlace del Mac queda en cola aunque se haya cortado la Wi-Fi.
-  const online = await checkServer();
-  if (!online && !MAC_APP) return shareModel();
+  if (exporting) return transferStatus('Envío en curso…');
   exporting = true;
-  toast('Exportando…');
   try {
+    transferStatus('Preparando modelo…');
     const objects = exportObjects();
-    if (!objects.length) throw new Error('nada visible');
+    if (!objects.length) throw new Error('No hay capas visibles');
+    state.exportNow = objects.reduce((n,x) => n+x.mesh.quads.length/4,0);
+    const o = await saveObra(false, true, true);
+    if (!o) return;
     const glb = await buildGLB(objects);
-    const obj = await new Blob([toOBJ(objects)]).arrayBuffer();
-    // Guardado y exportado van juntos a la carpeta de la obra.
-    await saveObra(false, true);
-    const o = obras.find((x) => x.id === obraId);
-    const stamp = exportName();
-    await idbSet(`envio:${stamp}:obj`, { id: o.id, stamp, kind: 'obj', data: obj });
-    await idbSet(`envio:${stamp}:glb`, { id: o.id, stamp, kind: 'glb', data: glb });
-    const sent = await syncToMac();
-    const total = objects.reduce((a, x) => a + x.mesh.quads.length / 4, 0);
-    toast(sent ? t('En el Mac, en obras/{0}: {1} capa(s) · {2} quads', o.name, objects.length, total)
-      : t('Guardado en las gafas: irá al Mac cuando se conecte'));
+    const stamp = exportName() + '_' + String(Date.now()%1000).padStart(3,'0');
+    lastTicket = stamp;
+    const ticket = {id:o.id, name:o.name, date:o.date, stamp};
+    const key = 'envio:' + stamp + ':';
+    await idbSet(key+'glb', {...ticket,kind:'glb',data:glb});
+    let objError = false;
+    try {
+      const data = await new Blob([toOBJ(objects)]).arrayBuffer();
+      await idbSet(key+'obj', {...ticket,kind:'obj',data});
+    } catch (err) { objError = true; console.warn(err); }
+    if (!await checkServer()) {
+      return transferStatus(MAC_APP ? 'En cola · Mac sin conexión ' + (API || location.host) : 'En cola · falta vincular el Mac');
+    }
+    // Si otro envío ya tomó su lista, volver a leer tras finalizar.
+    if (transfers) await transfers;
+    await sendModels();
+    const pending = await idbKeys();
+    if (pending.includes(key+'glb')) {
+      transferStatus('GLB pendiente · reintento automático');
+    } else {
+      transferStatus((objError || pending.includes(key+'obj') ? 'Mac recibió GLB' : 'Mac recibió GLB y OBJ') + ' · ' + o.name);
+    }
   } catch (e) {
     console.error(e);
-    exporting = false;
-    if (e.message === 'nada visible') return toast('No hay nada visible que exportar');
-    return shareModel();
-  }
-  exporting = false;
+    transferStatus('Error de envío · ' + e.message);
+  } finally { exporting = false; }
 }
 
 // ---------- Foto PNG (para el mapping: el bicho recortado, sin fondo) ----------
@@ -2950,7 +2993,9 @@ $('shareGo').onclick = async () => {
     await navigator.share({ files: [shareFiles.share], title: 'La Plastilina' });
     $('share').classList.remove('show');
   } catch (e) {
-    if (e.name !== 'AbortError') toast(t('No se pudo compartir: {0}', e.message));
+    if (e.name === 'AbortError') return;
+    $('shareInfo').textContent = 'El visor rechazó Compartir. Para enviar por WiFi cierra esta ventana y pulsa A Blender.';
+    $('shareGo').style.display = 'none';
   }
 };
 $('shareDl').onclick = () => {
@@ -5236,6 +5281,7 @@ function buildExportPage() {
   const M = 32, IW = PW - 2 * M, fw = (IW - 20) / 3;
   W.push(panelBlock(8, 576, CERA.red));
   pageHead(W, 'Exportar');
+  W.push({ type:'label', x:M, y:222, size:22, max:IW, text:exportStatus });
   EXPORT_FORMATS.forEach((f, i) => W.push({ type: 'button', x: M + i * (fw + 10), y: 120, w: fw, h: 70, size: 30, group: 'fmt', label: f.toUpperCase(),
     active: () => state.exportFmt === f, onClick: () => { state.exportFmt = f; exportUi(); drawPanel(); } }));
   W.push({ type: 'slider', x: M, y: 268, w: IW, h: 30, label: 'Quads al exportar', get: () => state.exportT, set: (v) => { state.exportT = v; exportUi(); }, text: exportQuadsText });
@@ -7036,8 +7082,12 @@ function syncToMac() {
 }
 async function postObra(o, kind, date, body, stamp = '') {
   const q = new URLSearchParams({ id: o.id, name: o.name, kind, date, stamp });
-  const r = await fetch(`${API}/api/obra?${q}`, { method: 'POST', body });
-  if (!r.ok) throw new Error(r.status);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 90000);
+  try {
+    const r = await fetch(`${API}/api/obra?${q}`, { method:'POST', body, signal:ctl.signal });
+    if (!r.ok || r.redirected || (r.headers.get('content-type') || '').includes('text/html')) throw new Error('HTTP ' + r.status);
+  } finally { clearTimeout(timer); }
 }
 async function runSync() {
   if (SPECTATOR || !server.ok) return false;
@@ -7056,12 +7106,6 @@ async function runSync() {
         o.sentName = o.name;
         await idbSet('obras', obras);
       }
-    }
-    for (const key of await idbKeys()) {
-      if (!String(key).startsWith('envio:')) continue;
-      const e = await idbGet(key), o = obras.find((x) => x.id === e.id) || { id: e.id, name: 'Obra' };
-      await postObra(o, e.kind, o.date || 0, e.data, e.stamp);
-      await idbDel(key);
     }
     return true;
   } catch (e) {
@@ -7105,8 +7149,8 @@ async function autoCopy() {
   }
 }
 
-async function saveObra(asNew = false, quiet = false) {
-  if (sculpting) return;
+async function saveObra(asNew = false, quiet = false, direct = false) {
+  if (sculpting) { if (direct) transferStatus('Suelta el pincel y pulsa A Blender'); return; }
   let o = !asNew && obras.find((x) => x.id === obraId);
   if (!o) {
     const num = Math.max(0, ...obras.map((x) => +(x.name.match(/ (\d+)$/)?.[1] || 0))) + 1;
@@ -7127,12 +7171,15 @@ async function saveObra(asNew = false, quiet = false) {
       sfx.saved();
       toast(t('Guardado: {0} (en las gafas)', o.name));
     }
-    syncToMac().then((sent) => { if (sent && !quiet) toast(t('Guardado: {0} (también en el Mac)', o.name)); });
+    if (!direct) syncToMac().then((sent) => { if (sent && !quiet) toast(t('Guardado: {0} (también en el Mac)', o.name)); });
   } catch (e) {
     console.error(e);
+    if (direct) throw e;
     toast(t('No se pudo guardar: {0}', e.message));
+    return;
   }
   updateHud();
+  return o;
 }
 
 function resetHistory() {
@@ -7260,6 +7307,10 @@ if (!SPECTATOR) {
     try { if (localStorage.getItem(VR_KEY)) recuperarAjustesVR(); } catch {}
     setInterval(autosave, 3000);
     setInterval(syncToMac, 15000);
+    const retryModels = () => { if (!exporting) sendModels().catch(console.warn); };
+    setInterval(retryModels, 15000);
+    server.listeners.push(ok => { if (ok) retryModels(); });
+    retryModels();
     setInterval(autoCopy, 120000);
     const whenOnline = (ok) => { if (ok) fetchMacObras().then(syncToMac); };
     server.listeners.push(whenOnline);
