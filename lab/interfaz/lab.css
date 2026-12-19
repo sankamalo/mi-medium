@@ -1,0 +1,14 @@
+#hud{box-shadow:0 12px 40px #0d203844;gap:7px;scrollbar-width:thin}
+#hud h1{display:flex;align-items:center;gap:9px;font-size:23px;letter-spacing:-.4px;color:#fff9ec}
+#hud h1 b{border-radius:24px;padding:5px 11px;background:#ffda54;color:#172944;letter-spacing:1px;font-size:14px}
+#hud h1 i{width:15px;height:15px;display:inline-block;background:#ff785e;border-radius:60% 48% 52% 38%;box-shadow:8px 4px #83d6ed;margin-right:6px;transform:rotate(-18deg)}
+#labNet{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin-top:12px}
+#labLink{font-size:12px;text-transform:none;padding:5px 9px;flex:none;border:none;background:#294262;color:white;box-shadow:none}
+#labConnection:before{content:'';display:inline-block;width:8px;height:8px;background:#ff987e;margin-right:6px;border-radius:50%}
+#labConnection[data-ok=true]:before{background:#82dfbb}
+#labOffline{color:#d2e0ed}
+#hud #labSend{background:#ffda54;color:#172944}
+#hud #labSave{background:#82dfbb;color:#172944}
+#hud button:focus-visible{outline:3px solid #5533ce;outline-offset:2px}
+#hud .fold summary{min-height:32px}
+#hud button{min-height:32px}

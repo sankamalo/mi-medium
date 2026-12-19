@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Plastilina Lab</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="interfaz/lab.svg" />
+  <meta name="theme-color" content="#141210" />
+  <style>
+    @font-face { font-family: 'Noto Sans Thai'; src: url('../vendor/fonts/NotoSansThai.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+    @font-face { font-family: Kanit; src: url('../vendor/fonts/Kanit-500-latin.woff2') format('woff2'); font-weight: 500; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: Kanit; src: url('../vendor/fonts/Kanit-600-latin.woff2') format('woff2'); font-weight: 600; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: Kanit; src: url('../vendor/fonts/Kanit-500-thai.woff2') format('woff2'); font-weight: 500; font-display: swap; unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC; }
+    @font-face { font-family: Kanit; src: url('../vendor/fonts/Kanit-600-thai.woff2') format('woff2'); font-weight: 600; font-display: swap; unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC; }
+    @font-face { font-family: Mali; src: url('../vendor/fonts/Mali-latin.woff2') format('woff2'); font-weight: 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+    @font-face { font-family: Mali; src: url('../vendor/fonts/Mali-thai.woff2') format('woff2'); font-weight: 700; font-display: swap; unicode-range: U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC; }
+    /* La caja de ceras. Cada bloque un color de fondo; dentro, todos los botones iguales.
+       El amarillo es siempre «esto está puesto». */
+    :root { --ink: #172944; --paper: #fff9ec; --white: #FFFFFF; --red: #ff987e; --blue: #83d6ed; --yellow: #ffda54; --hover: #ffeaa3;
+      --bg: #1d2026; --fg: var(--paper); --mute: #cfc9b8; --soft: #344864; --btn: 500 12.5px/1.15 Kanit, 'Noto Sans Thai', system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+      font: 700 13px/1.35 Mali, 'Noto Sans Thai', system-ui, -apple-system, sans-serif; user-select: none; }
+    #app canvas { display: block; }
+    #hud { position: fixed; top: 12px; left: 12px; width: 348px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin;
+      background: var(--ink); border: 6px solid var(--ink); border-radius: 24px; display: flex; flex-direction: column; gap: 6px; z-index: 2; }
+    .blk { padding: 12px; color: var(--fg); border-radius: 18px; }
+    .blk.ink { background: var(--ink); --fg: var(--paper); --mute: #cfc9b8; }
+    .blk.blue { background: var(--blue); --fg: var(--ink); --mute: var(--soft); }
+    .blk.red { background: var(--red); --fg: var(--ink); --mute: var(--soft); }
+    .blk.paper { background: var(--paper); --fg: var(--ink); --mute: #4d483f; }
+    #hud h1 { margin: 0 0 8px; font: 600 26px/1 Kanit, 'Noto Sans Thai', sans-serif; color: var(--yellow); }
+    #tool { font: 600 30px/1.1 Kanit, 'Noto Sans Thai', sans-serif; }
+    #info { color: var(--mute); margin: 2px 0 8px; font-size: 12px; }
+    label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; color: var(--fg); }
+    input[type=range] { appearance: none; -webkit-appearance: none; width: 150px; height: 14px; margin: 4px 0; background: var(--white); border: 2px solid var(--ink); border-radius: 9px; cursor: pointer; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink); }
+    input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--yellow); border: 2px solid var(--ink); }
+    .row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+    button { flex: 1 1 auto; padding: 8px 8px; border: 2px solid var(--ink); border-radius: 12px; background: var(--white); color: var(--soft);
+      box-shadow: 0 3px 0 var(--ink); font: var(--btn); text-transform: uppercase; cursor: pointer; }
+    button:hover { background: var(--hover); }
+    button:focus-visible { outline: 3px solid var(--white); outline-offset: 1px; }
+    button.primary, button.on { background: var(--yellow); box-shadow: none; transform: translateY(3px); }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .blk.ink button { box-shadow: none; }
+    .blk.ink button.on, .blk.ink button.primary { transform: none; outline: 3px solid var(--white); outline-offset: -6px; }
+    .sec { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 14px 0 6px;
+      font: 600 15px/1.1 Kanit, 'Noto Sans Thai', sans-serif; color: var(--fg); }
+    .blk > .sec:first-child { margin-top: 0; }
+    #stampBox[hidden] { display: none; }
+    button.stamp { flex: 0 0 auto; width: 54px; height: 54px; padding: 3px; }
+    button.stamp canvas { width: 100%; height: 100%; display: block; }
+    button.mini { flex: 0 0 auto; padding: 4px 10px; }
+    input.wide { width: 100%; }
+    #layerList { display: flex; flex-direction: column; gap: 5px; max-height: 190px; overflow-y: auto; }
+    .layer, .obra { display: flex; align-items: center; gap: 8px; padding: 6px 8px; cursor: pointer; color: var(--ink);
+      background: var(--white); border: 2px solid var(--ink); border-radius: 12px; }
+    .layer:hover, .obra:hover { background: var(--hover); }
+    .layer.active, .obra.active { background: var(--yellow); }
+    .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink); flex: 0 0 auto; }
+    .dot.pick { outline: 4px solid var(--red); outline-offset: 1px; }
+    .lname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lres { color: #4d483f; font-size: 12px; }
+    button.eye { flex: 0 0 auto; padding: 2px 6px; background: transparent; border: 0; box-shadow: none; }
+    .sec input[type=color] { width: 34px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+    #swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+    button.swatch { flex: none; height: auto; aspect-ratio: 1; padding: 0; border-radius: 50%; border: 3px solid var(--ink); box-shadow: none; }
+    button.swatch.on { transform: none; box-shadow: 0 0 0 3px var(--yellow), 0 0 0 6px var(--ink); }
+    #shapes button { padding: 8px 2px; }
+    #material { margin-top: 12px; }
+    details.fold { margin-top: 12px; }
+    details.fold > summary { cursor: pointer; font: 600 15px/1.1 Kanit, 'Noto Sans Thai', sans-serif; padding: 6px 0; color: var(--fg); }
+    #favRow button { flex: 1 1 18%; padding: 8px 2px; font-size: 11px; }
+    #material summary { cursor: pointer; font: 600 15px/1.1 Kanit, 'Noto Sans Thai', sans-serif; padding: 4px 0; }
+    .opts { flex-wrap: nowrap; gap: 5px; }
+    .opts button { flex: 1 1 0; min-width: 0; padding: 7px 0; font-size: 10.5px; box-shadow: 0 2px 0 var(--ink); }
+    .opts button.on { box-shadow: none; transform: translateY(2px); }
+    label.check { justify-content: flex-start; gap: 8px; }
+    #spec { display: none; position: fixed; top: 12px; right: 12px; width: 300px; padding: 12px 14px;
+      background: var(--ink); border: 6px solid var(--ink); }
+    #spec button { box-shadow: none; }
+    #spec button.on { transform: none; }
+    #spec small { display: block; margin-top: 10px; color: var(--mute); }
+    #specStatus { color: var(--yellow); margin-left: 6px; font-size: 12px; }
+    body.spectator #spec { display: block; }
+    body.spectator.vertical { background: #000; }
+    body.spectator #spec.hidden { display: none; }
+    body.spectator #hud, body.spectator #help { display: none; }
+    body.limpio #toast, body.limpio #spec { display: none !important; }
+    body.limpio { cursor: none; background: #000; }
+    .lang b { font: 600 13px/1 Kanit, 'Noto Sans Thai', sans-serif; }
+    .lang .row button { font-size: 14px; padding: 7px 4px; text-transform: none; }
+    #spec .hidden { display: none; }
+    #spec select { width: 100%; margin-top: 8px; }
+    #camSec input[type=range] { flex: 1; }
+    #recBtn.rec { background: var(--red); color: var(--white); }
+    #calib { display: none; position: fixed; inset: 0; z-index: 50; background: rgba(10,11,14,0.82); color: #fff;
+      flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; }
+    #calib.on { display: flex; }
+    #calib.live { background: rgba(10,11,14,0.25); justify-content: flex-start; text-shadow: 0 1px 6px #000; }
+    #calib.live .big { font-size: 72px; }
+    #calib .msg { font-size: 18px; max-width: 760px; line-height: 1.45; }
+    #calib .big { font-size: 140px; font-family: Kanit, 'Noto Sans Thai', sans-serif; font-weight: 600; line-height: 1; }
+    #calib .sub { font-size: 20px; color: var(--yellow); }
+    #calib i { position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #3bff8a; box-shadow: 0 0 0 3px #0008; pointer-events: none; }
+    #help { position: fixed; bottom: 12px; left: 376px; right: 12px; color: var(--mute); font-size: 12px; text-align: center; pointer-events: none; }
+    #radial { position: fixed; width: 380px; height: 380px; display: none; cursor: pointer; z-index: 3; }
+    #brushPreview { position: fixed; width: 160px; height: 160px; display: none; pointer-events: none; z-index: 3; }
+    #obraList { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; max-height: 150px; overflow-y: auto; }
+    .obra { font-size: 13px; padding: 5px 8px; }
+    .obra .lres { margin-left: auto; }
+    #obraName { font: 700 13px/1.2 Mali, 'Noto Sans Thai', sans-serif; color: var(--fg); }
+    #share { display: none; position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,0.55); align-items: center; justify-content: center; }
+    #share.show { display: flex; }
+    #share .box { width: min(420px, calc(100% - 32px)); padding: 20px; background: var(--paper); color: var(--ink);
+      border: 6px solid var(--ink); box-shadow: 8px 8px 0 var(--ink); font-size: 16px; }
+    #share b { font: 600 24px/1.1 Kanit, 'Noto Sans Thai', sans-serif; }
+    #share p { color: #4d483f; margin: 8px 0 4px; }
+    #share button { padding: 14px; font-size: 15px; }
+    #share small { display: block; margin-top: 12px; color: #4d483f; }
+    #tutBox { position: fixed; top: 16px; left: 300px; right: 16px; max-width: 520px; margin: 0 auto; z-index: 20; }
+    #tutBox[hidden] { display: none; }
+    #tutBox canvas { display: block; width: 100%; height: auto; }
+    #tutBox .row { margin-top: 6px; }
+    #toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; z-index: 30;
+      background: var(--yellow); color: var(--ink); border: 4px solid var(--ink); opacity: 0; transition: opacity .25s; pointer-events: none; }
+    #toast.show { opacity: 1; }
+    #mergeBar, #mergeAsk { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 40; width: min(420px, calc(100% - 32px));
+      padding: 14px 16px; background: var(--ink); color: var(--white); border: 4px solid var(--ink); }
+    #mergeBar[hidden], #mergeAsk[hidden] { display: none; }
+    #mergeBar { pointer-events: none; }
+    #mergeBarTrack { height: 18px; margin-top: 10px; background: var(--white); }
+    #mergeBarFill { height: 100%; width: 0; background: var(--yellow); }
+    #mergeAsk p { margin: 0 0 12px; }
+    #mergeAsk button { display: block; width: 100%; margin-top: 8px; }
+    /* «Come back into VR» tapa toda la pantalla: no se puede pulsar nada más hasta volver a entrar. */
+    #volverVR { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      width: 100vw; height: 100vh; margin: 0; padding: 24px; background: var(--yellow); color: var(--ink);
+      border: 14px solid var(--ink); font: 700 clamp(48px, 11vw, 140px)/1.02 Kanit, 'Noto Sans Thai', sans-serif; cursor: pointer; text-align: center;
+      animation: volverLate 1.4s ease-in-out infinite; }
+    #volverVR small { display: block; margin-top: 28px; font: 500 clamp(22px, 4vw, 48px)/1.2 Kanit, 'Noto Sans Thai', sans-serif; }
+    #volverVR[hidden] { display: none; }
+    @keyframes volverLate { 50% { background: #ffe9a8; box-shadow: inset 0 0 0 28px rgba(255,223,133,.6); } }
+    @media (max-width: 600px) { #hud { width: calc(100% - 24px); } #help { display: none; } }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/addons/" } }
+  </script>
+<link rel="stylesheet" href="./interfaz/lab.css"></head>
+<body>
+  <div id="app"></div>
+  <button id="volverVR" hidden>Come back into VR<small>Volver a la VR · กลับเข้า VR</small></button>
+  <div id="hud">
+  <div class="blk ink">
+    <h1><i></i>PLASTILINA <b>LAB</b></h1>
+    <div id="labNet"><button id="labLink"><span id="labConnection">Mac</span> ›</button><span id="labOffline">En línea</span></div>
+    <div class="row"><button id="labSave">Guardar</button><button id="labSend">A Blender ↗</button></div>
+    <div class="row">
+      <button id="btnAR" class="primary" disabled>Gafas: AR (sin fondo)</button>
+      <button id="btnVR" disabled>Gafas: VR</button>
+    </div>
+    <div class="row" id="ctlRow">
+      <button id="ctlHands">Manos</button>
+      <button id="ctlPads">Mandos</button>
+    </div>
+  </div>
+  <div class="blk blue">
+    <div id="tool">Añadir</div>
+    <div id="info"></div>
+    <label>Tamaño <input id="size" type="range" min="0" max="1" step="0.002" /></label>
+    <label>Fuerza <input id="strength" type="range" min="0.05" max="1" step="0.05" /></label>
+    <div class="sec">Lo que más usas</div>
+    <div class="row" id="favRow"></div>
+    <div class="row"><button id="btnUndo">Deshacer</button><button id="btnMenu">Herramientas</button></div>
+    <details class="fold" id="foldPincel">
+      <summary>Todo el pincel</summary>
+    <div class="sec">Resolución</div>
+    <div class="row opts" id="resRow"></div>
+    <label id="latheBox" hidden><span>Velocidad del torno</span> <input type="range" id="latheSpeed" min="0.05" max="1.5" step="0.05"></label>
+    <label title="El pincel va detrás del ratón como con una cuerda: trazos rectos y seguros"><span>Estabilizar <b id="stabVal"></b></span>
+      <input id="stab" type="range" min="0" max="1" step="0.05" style="width: 110px" /></label>
+    <div class="row"><button data-opt="stroke:sens" title="En las gafas: Añadir engorda según aprietas el gatillo">Presión</button></div>
+    <div class="row" id="shapes">
+      <button data-shape="sphere" title="Pincel esfera (Añadir/Quitar)">● Esfera</button>
+      <button data-shape="cube" title="Pincel cubo">■ Cubo</button>
+      <button data-shape="pyramid" title="Pincel pirámide">▲ Pirámide</button>
+      <button id="btnStamps" data-opt="shape:more" title="Sellos">+</button>
+    </div>
+    <div class="row" id="stampBox" hidden></div>
+    <details id="material">
+      <summary>Material</summary>
+      <label>Rugosidad <input data-look="rough" type="range" min="0.15" max="1" step="0.01" /></label>
+      <label>Translucidez <input data-look="wax" type="range" min="0" max="0.6" step="0.01" /></label>
+      <label>Brillo <input data-look="shine" type="range" min="0" max="1" step="0.01" /></label>
+    </details>
+    <div class="sec">Borde</div>
+    <div class="row opts">
+      <button data-opt="edge:soft">Suave</button><button data-opt="edge:even">Normal</button><button data-opt="edge:hard">Duro</button>
+    </div>
+    <div class="sec">Textura</div>
+    <div class="row opts">
+      <button data-opt="tex:plain">Liso</button><button data-opt="tex:rough">Rugoso</button><button data-opt="tex:dots">Puntos</button><button data-opt="tex:stripes">Rayas</button><button data-opt="tex:scales">Escamas</button><button data-opt="tex:all">Textura en todas</button>
+    </div>
+    <div class="sec">Trazo</div>
+    <div class="row opts">
+      <button data-opt="stroke:free">Libre</button><button data-opt="stroke:line" title="L">Recto</button>
+    </div>
+    </details>
+  </div>
+  <div class="blk paper">
+    <div class="sec">Color <input id="color" type="color" title="Color actual" /></div>
+    <div id="swatches"></div>
+    <div class="row">
+      <button id="btnPaint" title="Pincel de pintar (P)">✎ Pintar</button>
+      <button id="btnBase" title="Usar el color actual como color base de la capa activa">Color → base capa</button>
+    </div>
+    <div class="sec">Capas <button id="layerAdd" class="mini" title="Nueva capa (N)">+ Capa</button> <button id="btnPiece" class="mini" title="FBX, OBJ o GLB: entra como malla, tal cual, sin pasar a vóxel">Importar pieza</button><input id="filePiece" type="file" hidden></div>
+    <div id="layerList"></div>
+    <div class="row">
+      <button id="layerSphere" title="Rellenar la capa con una esfera">Esfera</button>
+      <button id="layerClear" title="Vaciar la capa">Vaciar</button>
+      <button id="layerDel" title="Borrar la capa">Borrar</button>
+      <button id="layerMerge" class="primary" title="Elige varias capas con su círculo de color y únelas" disabled>Unir</button>
+    </div>
+    <details class="fold" id="foldSym"><summary>Simetría y torno</summary>
+        <div class="row opts">
+      <button data-opt="sym:x">X</button><button data-opt="sym:y">Y</button><button data-opt="sym:z">Z</button><button data-opt="sym:radial">Radial</button><button data-opt="sym:reset">Centrar</button>
+    </div>
+    <div class="row opts">
+      <button data-opt="radial:3">3</button><button data-opt="radial:4">4</button><button data-opt="radial:5">5</button><button data-opt="radial:6">6</button><button data-opt="radial:8">8</button>
+    </div>
+    <div class="row"><button data-opt="sym:lathe" title="Torno">Torno</button></div>
+    <div class="row">
+      <button id="btnSym" title="X">Simetría</button>
+      <button id="btnWire" title="W">Ver malla</button>
+      <button data-opt="floor">Suelo</button>
+    </div>
+    </details>
+    <details class="fold" id="foldAnim"><summary>Animación</summary>
+        <div class="row"><span id="frameInfo"></span></div>
+    <div class="row">
+      <button id="btnFramePrev" title="Fotograma anterior (,)">◂</button>
+      <button id="btnFramePlay" title="Reproducir (O)">Play</button>
+      <button id="btnFrameNext" title="Fotograma siguiente (.)">▸</button>
+      <button id="btnOnion" title="Ver el fotograma anterior en rojo y el siguiente en azul">Piel de cebolla</button>
+    </div>
+    <div class="row">
+      <button id="btnFrameCopy" title="Copia este fotograma para cambiarlo">+ Copia</button>
+      <button id="btnFrameBlank" title="Fotograma vacío, para dibujar desde cero">+ Vacío</button>
+      <button id="btnFrameDel" title="Borrar este fotograma">Borrar fot.</button>
+    </div>
+    <div class="row"><label>Velocidad <input id="frameFps" type="range" min="2" max="24" step="1" value="8"> <span id="frameFpsVal">8</span></label></div>
+    </details>
+  </div>
+  <div class="blk red">
+    <div class="sec">Crear</div>
+    <div class="row"><button id="shapeBox" title="6 caras">Caja</button><button id="shapePyramid">Pirámide</button><button id="shapeWedge">Cuña</button></div>
+    <div class="row"><button id="shapeMode" hidden>A vóxel</button><button id="shapeReset" hidden>Como al principio</button><button id="shapeExtrude" hidden title="Coge una cara roja y tira de ella">Extruir</button></div>
+    <details class="fold" id="foldText"><summary>Texto 3D</summary>
+    <div class="row"><button id="textWrite" title="Escribe con Añadir, en mayúsculas y con las letras separadas">Escribir</button><button id="textMake" class="primary">Convertir en texto</button></div>
+    <input id="textInput" maxlength="40" placeholder="O teclea aquí" style="width: 100%; font: inherit; padding: 6px; border: 2px solid var(--ink); border-radius: 12px; box-sizing: border-box; margin-top: 6px" />
+    <div class="row"><button id="textMode" hidden>A vóxel</button></div>
+    </details>
+  </div>
+  <div class="blk red">
+    <div class="sec">Obra <span id="obraName"></span></div>
+    <div class="row">
+      <button id="btnSave" class="primary" title="Guardar (Cmd+S)">Guardar</button>
+      <button id="btnSaveAs" title="Guardar como obra nueva">Copia</button>
+      <button id="btnNew" title="Empezar otra (la actual se guarda)">Nueva</button>
+      <button id="btnImportObra" title="FBX, OBJ o GLB: entra como malla, tal cual, sin pasar a vóxel">Importar</button>
+    </div>
+    <div id="obraList"></div>
+  </div>
+  <div class="blk ink">
+    <details class="fold" id="foldTech"><summary>Técnico: remesh, Blender, importar, fondo</summary>
+    <div class="sec">Remesh + horneado</div>
+    <label>Quads <span id="quadsVal"></span></label>
+    <input id="quads" type="range" min="1000" max="60000" step="1000" class="wide" />
+    <div class="row" id="bakeSizes">
+      <button data-bake="1024" title="Más rápido">Textura 1K</button>
+      <button data-bake="2048">2K</button>
+      <button data-bake="4096" title="Más detalle, más lento">4K</button>
+    </div>
+    <div class="row">
+      <button id="btnRemesh" title="Malla nueva + detalle horneado, en este dispositivo (R)">Remesh capa</button>
+      <button id="btnRemeshMac" title="QuadriFlow en Blender: sigue mejor la forma (necesita el Mac)">Remesh en Blender</button>
+      <button id="btnVoxel" title="Vuelve a la plastilina para poder esculpirla" hidden>A vóxel</button>
+    </div>
+    <div class="row">
+      <button id="btnExport" title="E">Enviar a Blender</button>
+      <button id="btnImport" title="FBX, OBJ, GLB, PNG, JPG">Importar</button>
+      <input id="fileRef" type="file" accept=".fbx,.obj,.glb,.png,.jpg,.jpeg,.webp,image/*" hidden>
+      <button id="btnPhoto" title="Con la cámara del dispositivo: la foto aparece como referencia">Sacar foto</button>
+    </div>
+    <div id="refBox" hidden>
+      <div class="sec">Referencia <button class="mini" id="refHide">Ocultar</button></div>
+      <div id="refList" class="row"></div>
+      <label><span>Tamaño de la referencia</span> <input type="range" id="refSize" min="0" max="1" step="0.01"></label>
+      <label><span>Transparencia</span> <input type="range" id="refOpacity" min="0" max="0.9" step="0.05"></label>
+    </div>
+    <details>
+      <summary>Sonido</summary>
+      <label>Sonidos <input id="sfxVol" type="range" min="0" max="1" step="0.05" /></label>
+      <label>Sonido de Añadir <select id="addSound"></select></label>
+    </details>
+    <div class="sec">Exportar</div>
+    <div class="row" id="fmtRow"></div>
+    <label><span>Quads al exportar</span> <input type="range" id="exportQuads" min="0" max="1" step="0.01" value="0"> <span id="exportQuadsVal"></span></label>
+    <div class="row">
+      <button id="btnShare" title="Mandar el modelo por WhatsApp, correo…">Compartir (WhatsApp…)</button>
+      <button id="btnFoto" title="Foto del modelo desde donde lo miras, sin fondo y recortada (PNG)">Foto PNG</button>
+    </div>
+    <div class="sec">Fondo</div>
+    <div class="row" id="bgRow"></div>
+    <label><span>Girar la luz</span> <input type="range" id="bgRot" min="0" max="1" step="0.01" value="0"></label>
+    <label><span>Cuánto se ve el fondo</span> <input type="range" id="bgShow" min="0.1" max="1" step="0.01" value="0.6"></label>
+    </details>
+  </div>
+  <div class="blk ink">
+    <details class="fold" id="foldMas"><summary>Tutorial e idiomas</summary>
+    <div class="row"><button id="btnTut">▶ Recorrido del mando</button></div>
+    <div class="lang"><b>Idiomas</b>
+      <div class="row">
+        <button data-lang="es">Español</button><button data-lang="en">English</button><button data-lang="th">ไทย</button>
+      </div>
+    </div>
+    </details>
+  </div>
+  </div>
+  <div id="help">
+    Clic izq. sobre el modelo: esculpir · Clic izq. fuera: girar · Clic der.: dial de herramientas ·
+    Botón central: mover vista · Rueda: zoom · SHIFT: suavizar · CTRL: invertir · ALT+clic: coger color · [ ]: tamaño ·
+    1–9 y 0: herramientas (8 = arrastrar) · B: forma del pincel · G: mover capa (arrastra · Shift+arrastra = girar · rueda sobre la capa = escalar) · P: pintar · W: ver malla · X: simetría · N: nueva capa · TAB: siguiente capa · R: remesh · E: a Blender · Cmd+Z: deshacer · , y .: fotograma · O: reproducir
+  </div>
+  <div id="spec">
+    <b>LA PLASTILINA · ESPEJO</b> <span id="specStatus">Esperando a las gafas…</span>
+    <div class="lang"><div class="row">
+      <button data-lang="es">Español</button><button data-lang="en">English</button><button data-lang="th">ไทย</button>
+    </div></div>
+    <div class="row">
+      <button data-view="gafas" title="1">Tus ojos</button>
+      <button data-view="libre" title="2">Cámara libre</button>
+      <button data-view="giro" title="3">Giro</button>
+      <button data-view="webcam" title="4">Webcam</button>
+    </div>
+    <div id="camSec" class="hidden">
+      <select id="camSel"></select>
+      <div class="row">
+        <button id="camCal">Calibrar</button>
+        <button id="camCtrl" title="Muestra los mandos virtuales para comprobar que encajan">Mandos</button>
+      </div>
+      <label class="check">Retraso gafas <input id="camDelay" type="range" min="0" max="500" step="10"> <span id="camDelayV"></span></label>
+      <small>Flechas: girar · Mayús+flechas: mover · +/−: zoom (retoque fino de la cámara).</small>
+    </div>
+    <div class="row">
+      <button id="specBg" title="F">Fondo</button>
+      <button id="specHide" title="H">Ocultar</button>
+    </div>
+    <div class="row">
+      <button data-format="h" title="V">Horizontal</button>
+      <button data-format="v" title="V">Vertical (redes)</button>
+    </div>
+    <div id="cropRow" class="hidden">
+      <div class="row"><button id="camFollow" title="El plano vertical te sigue">Seguir casco</button><button id="camFollowHands" title="El plano también sigue los mandos que estés moviendo">+ Mandos</button></div>
+      <label id="cropManual" class="check">Encuadre <input id="camCrop" type="range" min="0" max="100" step="1"></label>
+    </div>
+    <div class="row">
+      <button id="recBtn" title="R">● Grabar</button>
+      <label class="check"><input type="checkbox" id="recMic"> Micro</label>
+    </div>
+    <small>1/2/3/4 vista · F fondo (verde = croma) · M malla · R grabar · V formato · H ocultar/mostrar este panel.<br>
+      Las grabaciones se guardan en el Mac, en la carpeta <b>grabaciones/</b>.</small>
+  </div>
+  <div id="calib">
+    <div class="msg"></div>
+    <div class="big"></div>
+    <div class="sub"></div>
+    <div class="row">
+      <button data-a="redo">Repetir</button>
+      <button data-a="ok" class="primary">Usar esta calibración</button>
+      <button data-a="cancel">Cancelar</button>
+    </div>
+  </div>
+  <div id="share">
+    <div class="box">
+      <b>Modelo listo</b>
+      <p id="shareInfo"></p>
+      <div class="row">
+        <button id="shareGo" class="primary">Compartir…</button>
+        <button id="shareDl">Descargar</button>
+        <button id="shareClose">Cerrar</button>
+      </div>
+      <small>En el Mac: Blender con <code>blender_autorecarga.py</code> abre solo lo que llegue a Descargas.</small>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <div id="mergeBar" role="progressbar" hidden><div id="mergeBarText"></div><div id="mergeBarTrack"><div id="mergeBarFill"></div></div></div>
+  <div id="mergeAsk" role="dialog" hidden><p id="mergeAskText"></p><div id="mergeAskBtns"></div><button id="mergeAskNo">Cancelar</button></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
