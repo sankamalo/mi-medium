@@ -1,1 +1,10 @@
-<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" rx="114" fill="#172944"/><path fill="#83d6ed" d="M75 248C33 126 197 79 242 213S117 370 75 248"/><path fill="#ff8067" d="M185 200C129 83 331 30 339 157S228 299 185 200"/><path fill="#ffda54" d="M276 248C259 128 436 107 441 232S287 366 276 248"/><path fill="#fff9ec" fill-rule="evenodd" d="M92 336h23v72h46v20H92z M169 428l34-92h29l34 92h-25l-5-17h-36l-6 17z M206 391h23l-11-34z M279 336h48q30 0 30 24 0 15-12 20 17 4 17 22 0 26-33 26h-50z M302 354v18h21q11 0 11-9t-11-9z M302 390v19h24q12 0 12-10t-12-9z" transform="translate(30 -2)"/></svg>
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#9bfaff"/><stop offset=".47" stop-color="#14bafb"/><stop offset=".51" stop-color="#0079be"/><stop offset="1" stop-color="#40eced"/></linearGradient>
+<radialGradient id="gel" cx=".5" cy=".82" r=".8"><stop stop-color="white"/><stop offset=".36" stop-color="#abff37"/><stop offset=".82" stop-color="#279900"/><stop offset="1" stop-color="#dffffe"/></radialGradient>
+<g id="petal"><path d="M256 252C242 244 140 70 256 64S270 244 256 252" fill="url(#gel)" stroke="#fff" stroke-width="5"/><ellipse cx="237" cy="93" rx="22" ry="11" transform="rotate(-32 237 93)" fill="white" opacity=".92"/></g></defs>
+<rect x="4" y="4" width="504" height="504" rx="115" fill="url(#sky)" stroke="#bfffff" stroke-width="8"/>
+<path d="M15 310Q242 500 497 270V354Q300 519 15 330Z" fill="#fff" opacity=".35"/>
+<use xlink:href="#petal"/><use xlink:href="#petal" transform="rotate(60 256 256)"/><use xlink:href="#petal" transform="rotate(120 256 256)"/><use xlink:href="#petal" transform="rotate(180 256 256)"/><use xlink:href="#petal" transform="rotate(240 256 256)"/><use xlink:href="#petal" transform="rotate(300 256 256)"/>
+<circle cx="256" cy="256" r="63" fill="url(#sky)" stroke="white" stroke-width="7"/><ellipse cx="240" cy="226" rx="26" ry="12" fill="white" transform="rotate(-21 240 226)"/>
+</svg>

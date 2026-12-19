@@ -1,3 +1,4 @@
+import {gel,pearl,hue,tint} from './aero.js';
 // Mando y mano de plastilina, y el menú en forma de flor de las gafas.
 // El mando y la mano viven en el espacio de agarre (gripSpace) y usan las medidas reales del
 // Touch Plus de Quest. Los dedos se mueven con los sensores de contacto del mando.
@@ -668,6 +669,21 @@ function spring(o, key, target, dt) {
 }
 
 const flatMat = () => new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+// Compartida entre pétalos. La flor conserva su orden de dibujo y sus áreas de toque.
+const drops=new Map();
+function dropTexture(h){
+  if(drops.has(h))return drops.get(h);
+  const c=document.createElement('canvas');c.width=128;c.height=192;
+  const g=c.getContext('2d');
+  g.fillStyle=gel(g,0,192,h,true);g.fillRect(0,0,128,192);
+  const rim=g.createLinearGradient(0,0,128,0);
+  for(const [x,a] of [[0,.9],[.16,.22],[.55,0],[.9,.45],[1,.85]])rim.addColorStop(x,tint(h,37,a));
+  g.fillStyle=rim;g.fillRect(0,0,128,192);
+  g.fillStyle='#ffffffbd';g.beginPath();g.ellipse(39,23,24,7,-.55,0,Math.PI*2);g.fill();
+  pearl(g,84,21,7,h);pearl(g,97,30,3,h);
+  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;
+  drops.set(h,tex);return tex;
+}
 function makePetal(def, len, wid, order) {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -676,8 +692,14 @@ function makePetal(def, len, wid, order) {
   const halo = new THREE.ShapeGeometry(new THREE.Shape(petalPoints(len, wid, HALO_W)));
   const line = new THREE.Mesh(ink, lineMat);
   const fill = new Flat();
-  fill.shape(new THREE.Shape(petalPoints(len, wid)), def.color);
+  fill.shape(new THREE.Shape(petalPoints(len, wid)), 0xffffff);
   const face = new THREE.Mesh(fill.geometry(), flatMat());
+  const pos=face.geometry.attributes.position,uv=[];
+  face.geometry.computeBoundingBox();
+  const width=2*face.geometry.boundingBox.max.x;
+  for(let i=0;i<pos.count;i++)uv.push(.5+pos.getX(i)/width,pos.getY(i)/len);
+  face.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  face.material.map=dropTexture(hue(Math.round(order/2)));
   const icon = new THREE.Mesh(new THREE.BufferGeometry(), flatMat());
   const holder = new THREE.Group();
   holder.position.y = def.off === undefined ? len * 0.64 : len * 0.7;
@@ -879,8 +901,10 @@ export class Flower {
   // El borde blanco sigue a lo que llevas puesto.
   refresh() {
     for (const p of [...this.petals, ...this.subPetals]) {
-      const on = this.isActive(p.id);
-      p.line.material.color.set(on ? COLORS.white : INK);
+      const on = this.isActive?.(p.id);
+      const h=hue(Math.round(p.order/2));
+      p.face.material.map=dropTexture(h);
+      p.line.material.color.set(on ? COLORS.white : 'hsl('+h+',76%,36%)');
       p.line.geometry = on ? p.halo : p.ink;
     }
   }
@@ -1029,14 +1053,14 @@ export class Flower {
       const g = this.canvas.getContext('2d'), W = this.canvas.width, H = this.canvas.height;
       const text = id === 'text' ? this.labelOf(id) + ' · clic' : this.labelOf(id);
       g.clearRect(0, 0, W, H);
-      g.font = '600 84px Kanit, "Noto Sans Thai", system-ui, sans-serif';
+      g.font = '600 84px "Segoe UI", "Trebuchet MS", Kanit, "Noto Sans Thai", system-ui, sans-serif';
       const tw = Math.min(W - 24, g.measureText(text).width + 56);
-      g.fillStyle = '#172944';
+      g.fillStyle = gel(g,6,H-12,hue(),true,true);
       g.beginPath();
       if (g.roundRect) g.roundRect((W - tw) / 2, 6, tw, H - 12, (H - 12) / 2);
       else g.rect((W - tw) / 2, 6, tw, H - 12);
       g.fill();
-      g.fillStyle = '#ffda54';
+      g.fillStyle = '#ffffff';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(text, W / 2, H / 2 + 4, W - 60);

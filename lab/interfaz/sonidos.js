@@ -49,44 +49,6 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 // nombre: [duración en s, volumen máximo, separación mínima en ms, cómo se fabrica]
 const SOUNDS = {
-  // Apuntar a algo: un tic de madera pequeñito.
-  tick: [0.04, 0.16, 35, (o, s) => {
-    tone(o, s, { f0: rnd(1050, 1450), amp: 0.5, decay: 0.005 });
-    tone(o, s, { f0: rnd(390, 470), amp: 0.7, decay: 0.008 });
-    noise(o, s, { fc: 2800, mode: 'lp', amp: 0.2, decay: 0.002 });
-  }],
-  // Rueda con muescas: tamaño, fuerza, deslizadores.
-  dial: [0.03, 0.11, 40, (o, s) => {
-    tone(o, s, { f0: rnd(700, 900), amp: 0.6, decay: 0.004 });
-    tone(o, s, { f0: rnd(280, 340), amp: 0.5, decay: 0.006 });
-  }],
-  // Botón de fidget: golpe grave y el plástico que salta.
-  clic: [0.09, 0.3, 45, (o, s) => {
-    tone(o, s, { f0: rnd(300, 360), amp: 1, decay: 0.015 });
-    tone(o, s, { f0: rnd(780, 960), amp: 0.5, decay: 0.008 });
-    tone(o, s, { f0: rnd(1450, 1900), amp: 0.3, decay: 0.005 });
-    noise(o, s, { fc: 3200, mode: 'lp', amp: 0.28, decay: 0.002 });
-    const up = rnd(0.032, 0.046); // al volver el muelle: un segundo clic, flojito
-    tone(o, s, { at: up, f0: rnd(1100, 1500), amp: 0.09, decay: 0.004 });
-    tone(o, s, { at: up, f0: rnd(320, 380), amp: 0.2, decay: 0.008 });
-  }],
-  // Elegir algo: tecla mecánica gorda.
-  thock: [0.13, 0.42, 60, (o, s) => {
-    tone(o, s, { f0: rnd(300, 340), f1: rnd(215, 245), amp: 1, decay: 0.028, glide: 0.018 });
-    tone(o, s, { f0: rnd(620, 760), amp: 0.62, decay: 0.012 });
-    noise(o, s, { fc: 1900, mode: 'lp', amp: 0.34, decay: 0.003 });
-  }],
-  // Burbuja de pop-it: sube de tono al reventar.
-  pop: [0.1, 0.34, 40, (o, s) => {
-    tone(o, s, { f0: rnd(300, 380), f1: rnd(760, 900), amp: 1, decay: 0.027, glide: 0.022, attack: 0.002 });
-    noise(o, s, { fc: 1600, mode: 'lp', amp: 0.12, decay: 0.002 });
-  }],
-  popDown: [0.11, 0.3, 60, (o, s) => {
-    tone(o, s, { f0: rnd(590, 660), f1: rnd(250, 300), amp: 1, decay: 0.03, glide: 0.024, attack: 0.002 });
-  }],
-  popUp: [0.1, 0.3, 60, (o, s) => {
-    tone(o, s, { f0: rnd(400, 450), f1: rnd(960, 1120), amp: 1, decay: 0.026, glide: 0.02, attack: 0.002 });
-  }],
   dup: [0.2, 0.34, 80, (o, s) => {
     tone(o, s, { f0: 330, f1: rnd(760, 840), amp: 1, decay: 0.024, glide: 0.02, attack: 0.002 });
     tone(o, s, { at: rnd(0.08, 0.1), f0: 440, f1: rnd(1000, 1120), amp: 0.85, decay: 0.024, glide: 0.018, attack: 0.002 });
@@ -94,15 +56,6 @@ const SOUNDS = {
   // Gota: elegir un color.
   plip: [0.11, 0.2, 90, (o, s) => {
     tone(o, s, { f0: rnd(640, 760), f1: rnd(1300, 1600), amp: 1, decay: 0.028, glide: 0.018, attack: 0.002 });
-  }],
-  // Abrir y cerrar menús: un soplo suave que acaba en nada.
-  open: [0.15, 0.15, 90, (o, s) => {
-    noise(o, s, { fc: 320, fc1: 1100, q: 0.9, amp: 1, attack: 0.03, decay: 0.03 });
-    tone(o, s, { at: 0.03, f0: 220, f1: 370, amp: 0.3, decay: 0.03, attack: 0.01, glide: 0.04 });
-  }],
-  close: [0.13, 0.13, 90, (o, s) => {
-    noise(o, s, { fc: 950, fc1: 280, q: 0.9, amp: 1, attack: 0.012, decay: 0.026 });
-    tone(o, s, { f0: 330, f1: 170, amp: 0.3, decay: 0.03, attack: 0.006, glide: 0.03 });
   }],
   // Empezar y acabar de apretar el barro.
   press: [0.2, 0.22, 70, (o, s) => {
@@ -161,6 +114,25 @@ const SOUNDS = {
 
 // Cómo suena cada herramienta mientras la usas: qué grano, cuántos por segundo (quieto → rápido),
 // y un segundo grano que aparece de vez en cuando.
+// Señales originales: ataque líquido y una segunda voz cristalina más breve.
+function chime(notes,level,limit,decay=.065,step=.063){
+  return [decay*6+step*(notes.length-1),level,limit,(o,s)=>{
+    notes.forEach((f,i)=>{
+      const at=i*step;
+      tone(o,s,{at,f0:f*.78,f1:f,glide:.005,attack:.003,decay,amp:1});
+      tone(o,s,{at:at+.002,f0:f*2.01,attack:.002,decay:decay*.5,amp:.17});
+      tone(o,s,{at:at+.026,f0:f*1.003,attack:.008,decay:decay*.74,amp:.24});
+    });
+  }];
+}
+Object.assign(SOUNDS,{
+  tick:chime([660],.085,52,.018),dial:chime([440],.075,43,.013),
+  clic:chime([740,988],.16,65,.038,.029),thock:chime([392,587],.2,64,.041,.018),
+  open:chime([523,784,988],.18,135),close:chime([784,523],.14,110,.058),
+  pop:chime([587,880],.17,64,.043,.027),popUp:chime([494,740],.16,70,.042,.034),
+  popDown:chime([659,440],.16,70,.042,.034),aero:chime([523,659,988,1175],.18,185,.092,.078)
+});
+
 const TOOL_FEEL = {
   add: { hold: 'add' }, // estos no son granos: suenan seguido hasta soltar (anadir.js)
   paint: { hold: 'spray' },

@@ -70,6 +70,7 @@ const files=[
   "./interfaz/manos.js",
   "./interfaz/manosxr.js",
   "./interfaz/panel.js",
+  "./interfaz/aero.js",
   "./interfaz/radial.js",
   "./interfaz/referencia.js",
   "./interfaz/sonidos.js",

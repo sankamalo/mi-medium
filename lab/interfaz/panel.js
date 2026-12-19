@@ -1,3 +1,4 @@
+import {gel,water,pearl,hue,tint} from './aero.js';
 // Mini interfaz dibujada en un canvas, para usarla dentro de las gafas
 // (se apunta con el rayo del mando derecho y se pulsa con el gatillo).
 //
@@ -82,22 +83,22 @@ export class CanvasPanel {
     const blocks = this.widgets.filter((w) => w.type === 'block');
     const bottom = blocks.reduce((b, w) => Math.max(b, w.y + w.h), 0);
     const right = blocks.reduce((b, w) => Math.max(b, w.x + w.w), 0); // el panel sencillo solo usa la mitad
-    g.fillStyle = CERA.ink;
+    g.fillStyle = tint(hue(),40,.36);
     box(g, 0, 0, Math.min(this.w, right + 8), bottom + 8, 34);
     g.fill();
     // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
     const sizes = {};
     this.widgets.forEach((w) => {
       if (w.type !== 'button' || !w.group) return;
-      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, kanit, w.plain ? t(w.label) : t(w.label).toUpperCase(), w.size || 26, w.w - 12 - (w.dot ? 50 : 0)));
+      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, kanit, t(w.label), w.size || 26, w.w - 12 - (w.dot ? 50 : 0)));
     });
     let text = CERA.ink, onInk = false;
     this.widgets.forEach((w, i) => {
       const hov = i === this.hover;
+      const h=w.aeroHue??hue(Math.floor(w.x/768)*3+Math.floor(w.y/160));
       if (w.type === 'block') {
-        g.fillStyle = w.color;
         box(g, w.x, w.y, w.w, w.h, 26);
-        g.fill();
+        water(g,w,h,w.color===CERA.ink);
         text = w.color === CERA.ink ? CERA.white : CERA.ink;
         onInk = w.color === CERA.ink;
       } else if (w.type === 'label') {
@@ -116,15 +117,20 @@ export class CanvasPanel {
         }
       } else if (w.type === 'button') {
         const on = w.active?.();
-        const str = w.plain ? t(w.label) : t(w.label).toUpperCase();
+        const str = t(w.label);
         // Sin apretar lleva una sombra corta; apretado se hunde sobre ella y se pone amarillo.
-        const d = on ? 3 : 0, rad = Math.min(18, w.h / 2);
-        if (!on && !onInk) { g.fillStyle = CERA.ink; box(g, w.x + 1, w.y + 4, w.w, w.h, rad); g.fill(); }
-        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : (w.fill || CERA.white);
+        const d = on ? 3 : 0, rad = Math.min(30, w.h / 2);
+        if (!on && !onInk) { g.fillStyle = tint(h,24,.24); box(g, w.x + 1, w.y + 4, w.w, w.h, rad); g.fill(); }
+        g.fillStyle = gel(g,w.y+d,w.h,h,on||hov||w.fill===CERA.yellow||w.aeroHue!=null);
+        if(w.prism){
+          const rainbow=g.createLinearGradient(w.x,0,w.x+w.w,0);
+          for(let k=0;k<=6;k++)rainbow.addColorStop(k/6,tint(k*60,81));
+          g.fillStyle=rainbow;
+        }
         box(g, w.x + 1.5, w.y + d + 1.5, w.w - 3, w.h - 3, rad);
         g.fill();
         g.lineWidth = 3;
-        g.strokeStyle = onInk && on ? CERA.white : CERA.ink;
+        g.strokeStyle = on ? tint(h,31) : hov ? '#fff' : tint(h,52,.65);
         g.stroke();
         if (w.dot) {
           g.fillStyle = w.dot;
@@ -134,7 +140,7 @@ export class CanvasPanel {
           g.lineWidth = 3;
           g.stroke();
         }
-        g.fillStyle = CERA.soft;
+        g.fillStyle = tint(h,15);
         const room = w.w - 12 - (w.dot ? 50 : 0);
         g.font = kanit(w.group ? sizes[w.group] : fitSize(g, kanit, str, w.size || 26, room));
         g.textAlign = w.dot ? 'left' : 'center';
@@ -142,11 +148,11 @@ export class CanvasPanel {
       } else if (w.type === 'tab') {
         // Pestaña: la puesta lleva el color de su bloque y se une a él; las otras, blancas con su color al lado.
         const on = w.active?.();
-        g.fillStyle = on ? w.color : hov ? CERA.hover : CERA.white;
+        g.fillStyle = gel(g,w.y,w.h,hue(i),on||hov,on&&w.color===CERA.ink);
         if (on) box(g, w.x, w.y, w.w, w.h + 26, [22, 22, 0, 0]);
         else box(g, w.x, w.y + 6, w.w, w.h - 10, 18);
         g.fill();
-        if (!on) { g.fillStyle = w.color; g.beginPath(); g.arc(w.x + 26, w.y + w.h / 2 + 1, 11, 0, Math.PI * 2); g.fill(); }
+        if (!on) { g.fillStyle = tint(hue(i),45); g.beginPath(); g.arc(w.x + 26, w.y + w.h / 2 + 1, 11, 0, Math.PI * 2); g.fill(); }
         g.fillStyle = on && w.color === CERA.ink ? CERA.white : CERA.ink;
         const room = w.w - (on ? 24 : 64);
         g.font = kanitHead(fitSize(g, kanitHead, t(w.label), 28, room));
@@ -154,11 +160,11 @@ export class CanvasPanel {
         g.fillText(t(w.label), on ? w.x + w.w / 2 : w.x + 48, w.y + w.h / 2 + 2);
       } else if (w.type === 'thumb') {
         const on = w.active?.();
-        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : CERA.white;
+        g.fillStyle = gel(g,w.y,w.h,h,on||hov);
         box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, 14);
         g.fill();
         g.lineWidth = 3;
-        g.strokeStyle = CERA.ink;
+        g.strokeStyle = tint(h,35,.75);
         g.stroke();
         if (w.img) g.drawImage(w.img, w.x + 8, w.y + 8, w.w - 16, w.h - 16);
       } else if (w.type === 'swatch') {
@@ -187,27 +193,23 @@ export class CanvasPanel {
         g.fillStyle = CERA.white;
         box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2);
         g.fill();
-        g.fillStyle = onInk ? CERA.yellow : CERA.ink;
+        g.fillStyle = gel(g,w.y,w.h,h,true);
         box(g, w.x + 1.5, w.y + 1.5, 26 + inner * v - 3, w.h - 3, w.h / 2);
         g.fill();
         g.lineWidth = 3;
-        g.strokeStyle = CERA.ink;
+        g.strokeStyle = tint(h,35,.75);
         box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2);
         g.stroke();
-        g.fillStyle = hov || this.drag === w ? CERA.hover : CERA.yellow;
-        g.beginPath();
-        g.arc(w.x + 13 + inner * v, w.y + w.h / 2, w.h / 2 + 7, 0, Math.PI * 2);
-        g.fill();
-        g.stroke();
+        pearl(g,w.x+13+inner*v,w.y+w.h/2,w.h/2+(hov?10:7),h);
       }
     });
   }
 }
 
 const FALLBACK = '"Noto Sans Thai", system-ui, sans-serif';
-export const kanit = (s) => `500 ${s}px Kanit, ${FALLBACK}`;
-const kanitHead = (s) => `600 ${s}px Kanit, ${FALLBACK}`;
-export const mali = (s) => `700 ${s}px Mali, ${FALLBACK}`;
+export const kanit = (s) => `500 ${s}px "Segoe UI", "Trebuchet MS", Kanit, ${FALLBACK}`;
+const kanitHead = (s) => `600 ${s}px "Segoe UI", "Trebuchet MS", Kanit, ${FALLBACK}`;
+export const mali = (s) => `700 ${s}px "Segoe UI", "Trebuchet MS", Kanit, ${FALLBACK}`;
 
 // La letra más grande (hasta size) con la que el texto cabe en room.
 function fitSize(g, font, str, size, room) {

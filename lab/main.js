@@ -1,3 +1,4 @@
+import {themes,theme,sync,changeTheme} from './interfaz/aero.js';
 import {take, invalidate, WAIT, SYNC, stats} from './motor/pool.js';
 import {prefs} from './interfaz/ajustes.js';
 import * as THREE from 'three';
@@ -4791,7 +4792,21 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
 const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color y capas', CERA.paper], ['obra', 'Obra', CERA.red]]];
 const panelTab = ['brush', 'color'];
-const PANEL_PAGES = { taller: buildLab, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
+function chooseAero(i){
+  changeTheme(i);
+  flower.refresh();
+  drawPanel();
+  sfx.play('aero');
+}
+function buildAero(){
+  const W=[panelBlock(8,684,CERA.paper)];
+  pageHead(W,'Cristal Aero');
+  W.push({type:'label',x:32,y:132,text:'Color de los menús y de la flor',size:28});
+  themes.forEach(([name,h],i)=>W.push({type:'button',x:32+(i%2)*358,y:174+Math.floor(i/2)*116,w:346,h:94,
+    label:(theme===i?'✓  ':'')+name,aeroHue:h<0?195:h,prism:h<0,size:32,active:()=>theme===i,onClick:()=>chooseAero(i)}));
+  return W;
+}
+const PANEL_PAGES = { aero:buildAero, taller: buildLab, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
@@ -5028,11 +5043,12 @@ function buildBrushTab() {
     type: 'button', x: M + (i % 5) * (fw + 8), y: 300 + Math.floor(i / 5) * 68, w: fw, h: 58, size: 22, group: 'fav',
     label: FAV[k].label(), active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
   }));
-  const tw2 = (IW - 10) / 2;
+  const tw2 = (IW - 20) / 3;
   W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Taller ▸', size: 28, onClick: () => { panelPage = 'taller'; drawPanel(); } });
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
   if(!xr.hands) W.push({ type:'button', x:M, y:520,w:IW,h:48,size:23,fill:CERA.yellow,
     label:southpaw?'Zurdo   ·   Cambiar a diestro':'Diestro   ·   Cambiar a zurdo',onClick:()=>chooseSide(!southpaw) });
+  W.push({type:'button',x:M+2*(tw2+10),y:450,w:tw2,h:64,label:'Tema Aero',size:27, onClick:()=>{panelPage='aero';drawPanel();}});
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
   // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
   if (state.lathe) {
@@ -7662,6 +7678,11 @@ window.__miMedium = { stats, get sencillo() { return sencillo; }, importPiece, i
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };
 
 if(!SPECTATOR){
+  themes.forEach(([name,h],i)=>{
+    const b=$('aero'+i);
+    if(b)b.onclick=()=>chooseAero(i);
+  });
+  sync();
   $('labSave').onclick=()=>saveObra();
   $('labSend').onclick=()=>exportModel();
   const statusLab=()=>{

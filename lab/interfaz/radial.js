@@ -1,3 +1,4 @@
+import {gel,hue,tint} from './aero.js';
 // Menú radial (como la paleta de Medium). Se dibuja en un canvas que sirve
 // tanto para el escritorio (elemento HTML) como para las gafas (textura).
 //
@@ -156,10 +157,10 @@ export class RadialMenu {
       ctx.arc(c, c, outer, a0 + 0.012, a1 - 0.012);
       ctx.arc(c, c, r, a1 - 0.012, a0 + 0.012, true);
       ctx.closePath();
-      ctx.fillStyle = hl ? (color || '#3d8bff') : active ? '#3b4250' : 'rgba(24,26,32,0.92)';
+      ctx.fillStyle = gel(ctx,c-outer,outer*2,hue(a0*3),hl||active);
       ctx.fill();
       ctx.lineWidth = active ? 6 : 2;
-      ctx.strokeStyle = active ? color || '#9aa4b5' : 'rgba(255,255,255,0.15)';
+      ctx.strokeStyle = active ? tint(hue(),30) : '#ffffffdd';
       ctx.stroke();
       const mid = (a0 + a1) / 2;
       // Cuñas estrechas de arriba: icono hacia fuera y nombre hacia dentro (sin pisarse).
@@ -169,10 +170,10 @@ export class RadialMenu {
       const [lx, ly] = narrow ? at(0.36) : at(0.5);
       let icon = it.icon;
       if (it.id === 'add' && state.shape && state.shape !== 'sphere') icon = '+' + SHAPE_ICON[state.shape];
-      ctx.fillStyle = hl ? '#101215' : color || '#e8ecf3';
+      ctx.fillStyle = tint(hue(),17);
       ctx.font = `bold ${size * (big ? 0.07 : 0.05)}px system-ui, "Noto Sans Thai", sans-serif`;
       ctx.fillText(icon, ix, iy - (narrow ? 0 : size * (big ? 0.035 : 0.022)));
-      ctx.fillStyle = hl ? '#101215' : '#e8ecf3';
+      ctx.fillStyle = tint(hue(),17);
       ctx.font = `700 ${size * (narrow ? 0.024 : big ? 0.04 : 0.026)}px system-ui, "Noto Sans Thai", sans-serif`;
       ctx.fillText(t(narrow ? it.short || it.label : it.label), lx, ly + (narrow ? 0 : size * (big ? 0.045 : 0.03)));
     };
@@ -221,7 +222,7 @@ export class RadialMenu {
 
     ctx.beginPath();
     ctx.arc(c, c, r - 8, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(14,15,19,0.95)';
+    ctx.fillStyle = gel(ctx,c-r,2*r,hue(),false,true);
     ctx.fill();
     const sl = this.highlight?.startsWith('slider:') && this.sliders.find((x) => 'slider:' + x.id === this.highlight);
     if (sl) {
