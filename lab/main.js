@@ -3851,6 +3851,39 @@ function setControl(c) {
 $('ctlHands')?.addEventListener('click', () => setControl('hands'));
 $('ctlPads')?.addEventListener('click', () => setControl('pads'));
 setControl(control);
+let southpaw=false, pendingSide=null;
+try { southpaw=prefs.getItem('brushHand')==='left'; } catch {}
+function markSide(){
+  for(const [id,value] of [['labRight',false],['labLeft',true]]){
+    const b=$(id);
+    if(!b)continue;
+    b.classList.toggle('on',southpaw===value);
+    b.setAttribute('aria-pressed',String(southpaw===value));
+    b.textContent=(southpaw===value?'✓ ':'')+(value?'Zurdo':'Diestro');
+    b.onclick=()=>chooseSide(value);
+  }
+}
+function chooseSide(value){
+  if(renderer.xr.isPresenting){ pendingSide=value; return; }
+  applySide(value);
+}
+function applySide(value){
+  pendingSide=null;
+  southpaw=value;
+  try { prefs.setItem('brushHand',value?'left':'right'); } catch {}
+  markSide();
+}
+function swapPads(left,right){
+  if(left?.userData.isHand || right?.userData.isHand)return false;
+  if(pendingSide!==null && ![left,right].some(c=>c?.userData.src?.gamepad?.buttons.some(b=>b.pressed || b.value>0.08))){
+    applySide(pendingSide);
+    drawPanel();
+    tourHighlight();
+    toast(southpaw?'Pincel izquierdo · Panel derecho':'Pincel derecho · Panel izquierdo',2200);
+  }
+  return southpaw;
+}
+markSide();
 btnAR.onclick = () => startXR('immersive-ar');
 btnVR.onclick = () => startXR('immersive-vr');
 
@@ -3950,6 +3983,7 @@ async function startXR(mode) {
     const ajTimer = setInterval(() => { if (renderer.xr.isPresenting) guardarAjustesVR(); }, 1000);
     session.addEventListener('end', () => clearInterval(ajTimer), { once: true });
     session.addEventListener('end', () => {
+      pendingSide=null;
       console.warn('[VR] la sesión se ha cerrado', xrSalida.aposta ? '(a propósito)' : '(la han cerrado las gafas)');
       if (!xrSalida.aposta) guardarAjustesVR();
       microGuardar();
@@ -4673,7 +4707,7 @@ const panel3d = new THREE.Mesh(
 // En la mano: tumbado como una tablilla, justo después de la punta del mando y un poco hacia tu centro.
 function panelToHand(left) {
   left.add(panel3d);
-  panel3d.position.set(0.08, 0.1, -0.17);
+  panel3d.position.set(left.userData.src?.handedness==="right" ? -0.08 : 0.08, 0.1, -0.17);
   panel3d.rotation.set(-0.9, 0, 0);
   panel3d.scale.setScalar(1);
 }
@@ -4997,6 +5031,8 @@ function buildBrushTab() {
   const tw2 = (IW - 10) / 2;
   W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Taller ▸', size: 28, onClick: () => { panelPage = 'taller'; drawPanel(); } });
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
+  if(!xr.hands) W.push({ type:'button', x:M, y:520,w:IW,h:48,size:23,fill:CERA.yellow,
+    label:southpaw?'Zurdo   ·   Cambiar a diestro':'Diestro   ·   Cambiar a zurdo',onClick:()=>chooseSide(!southpaw) });
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
   // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
   if (state.lathe) {
@@ -5579,6 +5615,7 @@ function xrFrame(dt) {
     if (src.handedness === 'left') left = c;
     else right = c;
   }
+  if(swapPads(left,right)) [left,right]=[right,left];
   xr.left = left;
   xr.right = right;
   const handL = !!left?.userData.isHand, handR = !!right?.userData.isHand;
@@ -7476,12 +7513,13 @@ function tourHighlight() {
   handGlow.right = glow.right || null;
   const part = tut.active && tut.step.part;
   if (!part) return;
-  const rig = rigs[part[0]], piece = rig?.parts[part[1]];
+  const physical = southpaw && !xr.hands ? (part[0]==="left"?"right":"left") : part[0];
+  const rig = rigs[physical], piece = rig?.parts[part[1]];
   if (!piece) return;
   piece.add(tourHalo);
   rig.group.add(tourLabel);
   // Encima del mando, un poco hacia el lado del botón.
-  tourLabel.position.set(part[0] === 'left' ? -0.02 : 0.02, 0.065, -0.02);
+  tourLabel.position.set(physical === 'left' ? -0.02 : 0.02, 0.065, -0.02);
   const g = tourLabelCanvas.getContext('2d');
   g.clearRect(0, 0, 256, 96);
   g.fillStyle = '#2B2733';

@@ -133,3 +133,4 @@ self.addEventListener('fetch',event=>{
     return fetch(event.request);
   })());
 });
+// Lab · mano dominante v1
