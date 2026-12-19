@@ -1340,7 +1340,8 @@ const anim = { frame: 0, playing: false, fps: 8, acc: 0, onion: true, mb: 0 };
 const wrap = (a, n) => ((a % n) + n) % n;
 const frameIndex = (L = active) => L.frames.indexOf(L.f);
 // Fuera de la página de animación y sin fotogramas, los botones siguen siendo los de siempre.
-const animating = () => panelPage === 'anim' || active.frames.length > 1;
+function animTabOpen() { try { return panel3d.visible && panelTab[1] === 'anim'; } catch { return false; } }
+const animating = () => panelPage === 'anim' || animTabOpen() || active.frames.length > 1;
 
 const onionMat = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, toneMapped: false,
   polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 }); // detrás: la superficie igual no se tiñe
@@ -4148,9 +4149,10 @@ const rigs = { left: createControllerRig('left'), right: createControllerRig('ri
 });
 
 // Rayo del mando derecho (para el panel)
-const ray = new THREE.Line(
-  new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, -0.055), new THREE.Vector3(0, 0, -1)]),
-  new THREE.LineBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.8 }),
+// El rayo de elegir: un tubito de 4 mm (antes una línea de 1 píxel, difícil de ver para quien empieza).
+const ray = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.002, 0.0012, 0.945, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5275),
+  new THREE.MeshBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.85, depthWrite: false }),
 );
 ray.visible = false;
 
@@ -4778,7 +4780,7 @@ function mergeBarPaint(p, dt) {
 
 // ---------- Panel de la mano izquierda (gafas) ----------
 // El panel son dos columnas, cada una con dos pestañas: PW y PANE_H son lo que mide una columna por dentro.
-const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANEL_W = 0.44, PANEL_H = PANEL_W * (CH / CW);
+const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANEL_W = 0.40, PANEL_H = PANEL_W * (CH / CW);
 let delLayerUntil = 0, obraNuevaUntil = 0;
 let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta encima de ellas
 // PANEL_PAD: el borde de la paleta, por fuera de los bloques (en píxeles de maqueta).
@@ -4823,7 +4825,8 @@ function placeHoverQuad() {
 // En la mano: tumbado como una tablilla, justo después de la punta del mando y un poco hacia tu centro.
 function panelToHand(left) {
   left.add(panel3d);
-  panel3d.position.set(zurdo ? -0.08 : 0.08, 0.1, -0.17);
+  // Más cerca y centrado sobre la mano: menos recorrido del mando derecho para llegar a todo.
+  panel3d.position.set(zurdo ? -0.035 : 0.035, 0.085, -0.14);
   panel.thumb = zurdo ? 'right' : 'left';
   panel3d.rotation.set(-0.9, 0, 0);
   panel3d.scale.setScalar(1);
@@ -4908,13 +4911,13 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 // Bloque de color: agrupa lo que va junto. Azul: el pincel. Papel: color y capas. Rojo: la obra. Negro: lo técnico.
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
 // El color va por nombre: así cambia con el tema.
-const PANEL_TABS = [[['brush', 'Pincel', 'blue'], ['shapes', 'Crear', 'red'], ['tech', 'Técnico', 'ink']], [['color', 'Colores', 'paper'], ['obra', 'Obra', 'red']]];
+const PANEL_TABS = [[['brush', 'Pincel', 'blue'], ['shapes', 'Crear', 'red'], ['tech', 'Técnico', 'ink']], [['color', 'Colores', 'paper'], ['anim', 'Animar', 'blue'], ['obra', 'Obra', 'red']]];
 const panelTab = ['brush', 'color'];
 const PANEL_PAGES = { mac: buildMacPage, tema: buildTemaPage, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
-const PANEL_TAB_PAGES = { brush: buildBrushTab, tech: buildTechTab, text: buildTextTab, shapes: buildShapesTab, color: buildColorTab, obra: buildObraTab };
+const PANEL_TAB_PAGES = { brush: buildBrushTab, tech: buildTechTab, text: buildTextTab, shapes: buildShapesTab, color: buildColorTab, anim: buildAnimTab, obra: buildObraTab };
 function buildPanel() {
   if (sencillo) return buildSencillo();
   const W = [];
@@ -4925,6 +4928,10 @@ function buildPanel() {
     for (const w of list) { w.x += pane * PW; w.y += TAB_H; }
     W.push(...list);
   };
+  if (panelPage === 'anim' || panelPage === 'todo') { // ahora Animar es una pestaña y «Todo» ya no existe
+    if (panelPage === 'anim') panelTab[1] = 'anim';
+    panelPage = 'main';
+  }
   const page = PANEL_PAGES[panelPage] ? panelPage : null;
   if (page !== countedPage) noteUse('page:' + (countedPage = page));
   const held = [null, null];
@@ -4938,7 +4945,7 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 140 + 150 + 130 + 24 : 150 + 8), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 110 + 130 + 100 + 24 : 150 + 8), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
       type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color: CERA[color],
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
@@ -4957,9 +4964,9 @@ function buildPanel() {
     active: () => panelPage === 'mac', onClick: () => { macEdit = null; panelPage = panelPage === 'mac' ? 'main' : 'mac'; drawPanel(); } });
   // Arriba a la derecha, tres botones con dibujo: foto, menú sencillo y fijar el panel.
   const bh = TAB_H - 16, bx = CW - 8;
-  W.push({ type: 'button', x: bx - 140, y: 10, w: 140, h: bh, size: 22, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
-  W.push({ type: 'button', x: bx - 140 - 8 - 150, y: 10, w: 150, h: bh, size: 22, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
-  W.push({ type: 'button', x: bx - 140 - 8 - 150 - 8 - 130, y: 10, w: 130, h: bh, size: 22, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
+  W.push({ type: 'button', x: bx - 110, y: 10, w: 110, h: bh, size: 21, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
+  W.push({ type: 'button', x: bx - 110 - 8 - 130, y: 10, w: 130, h: bh, size: 21, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
+  W.push({ type: 'button', x: bx - 110 - 8 - 130 - 8 - 100, y: 10, w: 100, h: bh, size: 21, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
   return W;
 }
 // El panel sencillo: solo la mitad izquierda del panel (la otra queda transparente y no se puede tocar).
@@ -5076,9 +5083,11 @@ function macShow(id) {
   if (id === 'btnStamps') choose('shape:more');
 }
 uso = (() => { try { return JSON.parse(localStorage.getItem('plastilinaUso')) || {}; } catch { return {}; } })();
-const FAV_N = 10, FAV_DEFAULT = ['add', 'remove', 'smooth', 'move', 'grab', 'flatten', 'inflate', 'paint', 'sym', 'page:material'];
+// «Lo que más usas» son herramientas: lo que ya tiene su sitio fijo (calidad, malla, páginas, traer…) no se repite aquí.
+const FAV_N = 10, FAV_DEFAULT = ['add', 'remove', 'smooth', 'move', 'grab', 'flatten', 'inflate', 'paint', 'sym', 'tool:dedo'];
+const FAV_NO = new Set(['remesh', 'voxel', 'resDown', 'resUp', 'wire', 'floor', 'text', 'shapes', 'escala', 'traer', 'export']);
 const favorites = (() => {
-  const ranked = Object.keys(uso).filter((k) => FAV[k] && uso[k] >= 3).sort((a, b) => uso[b] - uso[a]);
+  const ranked = Object.keys(uso).filter((k) => FAV[k] && uso[k] >= 3 && !FAV_NO.has(k) && !k.startsWith('page:')).sort((a, b) => uso[b] - uso[a]);
   const out = ranked.slice(0, FAV_N);
   for (const k of FAV_DEFAULT) if (out.length < FAV_N && !out.includes(k)) out.push(k);
   return out;
@@ -5139,7 +5148,7 @@ function buildBrushTab() {
     label: FAV[k].label(), icon: FAV_ICON[k], plain: true, active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
   }));
   const tw2 = (IW - 10) / 2;
-  W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Todo ▸', size: 28, onClick: () => { panelPage = 'todo'; drawPanel(); } });
+  W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Más del pincel ▸', size: 26, onClick: () => { panelPage = 'pincel'; drawPanel(); } });
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
   // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
@@ -5213,7 +5222,7 @@ function buildAllPage() {
   }));
   return W;
 }
-const LAYER_ROWS = 4;
+const LAYER_ROWS = 5;
 let layerTop = null; // la primera capa que se ve en la lista del panel; null = las últimas
 const layerFirst = () => Math.max(0, Math.min(layerTop ?? Infinity, layers.length - LAYER_ROWS));
 function scrollLayers(dir) {
@@ -5231,7 +5240,7 @@ function showLayerRow(L) {
 function buildColorTab() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
-  W.push(panelBlock(8, 616, CERA.paper));
+  W.push(panelBlock(8, 684, CERA.paper));
   W.push({ type: 'label', x: M, y: 44, head: true, text: 'COLOR', size: 28 });
   W.push({ type: 'swatch', plus: true, x: PW - M - 48, y: 14, w: 48, h: 48, color: CERA.white, active: () => wheelPanel.visible,
     onClick: () => { wheelPanel.visible = !wheelPanel.visible; if (wheelPanel.visible) placeWheelMark(state.color); } });
@@ -5256,7 +5265,6 @@ function buildColorTab() {
   } });
   // Con varias elegidas, al lado de borrarlas está unirlas.
   if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 50, label: t('Unir {0}', mergePick.size), size: 22, group: 'lay', active: () => true, onClick: mergeLayers });
-  else W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 50, label: 'Animar ▸', size: 22, group: 'lay', onClick: () => { panelPage = 'anim'; drawPanel(); } });
   const first = layerFirst();
   layers.slice(first, first + LAYER_ROWS).forEach((L, i) => {
     const y = yl + 36 + i * 60;
@@ -5273,9 +5281,6 @@ function buildColorTab() {
   W.push({ type: 'label', x: M + 172, y: yb + 25, size: 22, text: `${first + 1}–${Math.min(first + LAYER_ROWS, layers.length)} / ${layers.length}` });
   if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 240, y: yb, w: 240, h: 50, label: t('Unir {0} capas', mergePick.size), plain: true, size: 24, active: () => true, onClick: mergeLayers });
   else W.push({ type: 'label', x: PW - M - 330, y: yb + 25, size: 20, max: 330, text: 'Toca los círculos para unir o borrar' });
-  W.push(panelBlock(632, 60, CERA.red));
-  W.push({ type: 'label', x: M, y: 666, head: true, text: t('OBRA: {0}', obraName()) + (obraDirty() ? ' •' : ''), size: 24, max: IW - 190 });
-  W.push({ type: 'button', x: PW - M - 170, y: 642, w: 170, h: 46, label: 'Guardar', size: 22, active: () => obraDirty(), onClick: () => saveObra() });
   return W;
 }
 function buildObraTab() {
@@ -5283,8 +5288,8 @@ function buildObraTab() {
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 684, CERA.red));
   W.push({ type: 'label', x: M, y: 48, head: true, text: t('OBRA: {0}', obraName()) + (obraDirty() ? ' •' : ''), size: 30, max: IW });
-  const ow = (IW - 3 * 10) / 4;
-  [['Guardar', () => saveObra()], ['Nueva', newObra], ['Importar ▸', () => { panelPage = 'importar'; drawPanel(); refreshMacRefs(); }], ['Exportar ▸', () => { exportBase(); panelPage = 'export'; drawPanel(); }]]
+  const ow = (IW - 4 * 10) / 5;
+  [['Guardar', () => saveObra()], ['Nueva', newObra], ['Importar ▸', () => { panelPage = 'importar'; drawPanel(); refreshMacRefs(); }], ['Exportar ▸', () => { exportBase(); panelPage = 'export'; drawPanel(); }], ['A Blender', () => choose('export')]]
     .forEach(([l, f], i) => W.push({ type: 'button', x: M + i * (ow + 10), y: 80, w: ow, h: 62, label: l, size: 24, group: 'obra',
       active: () => i === 0 && obraDirty(), onClick: f }));
   W.push({ type: 'label', x: M, y: 176, head: true, text: 'Obras en las gafas', size: 26 });
@@ -5308,23 +5313,23 @@ function buildTechTab() {
     items.forEach(([l, on, go], i) => W.push({ type: 'button', x: M + i * (bw + 8), y: y + 20, w: bw, h: 58, label: l, size: 24, group, active: on || (() => false), onClick: go }));
   };
   const page = (p) => () => { panelPage = p; drawPanel(); };
-  row(40, 'Malla', [['− Res', null, () => choose('resDown')], ['+ Res', null, () => choose('resUp')], active.remesh ? ['A vóxel', null, () => choose('voxel')] : ['Remesh', null, () => choose('remesh')], ['Ver malla', () => state.wire, () => choose('wire')]], 'tech1');
+  row(40, 'Malla', [active.remesh ? ['A vóxel', null, () => choose('voxel')] : ['Remesh', null, () => choose('remesh')], ['Ver malla', () => state.wire, () => choose('wire')]], 'tech1');
   W.push({
     type: 'slider', x: M, y: 176, w: IW, h: 26, label: 'Quads del remesh',
     get: () => (state.quads - 1000) / 59000, set: (t) => (state.quads = Math.round((1000 + t * 59000) / 1000) * 1000),
     text: () => state.quads.toLocaleString(),
   });
-  row(236, 'Vista', [['Simetría', () => symOn(), () => choose('sym')], ['Suelo', () => state.floor, () => choose('floor')], ['Material ▸', null, page('material')], ['Fondo ▸', null, page('bg')]], 'tech2');
-  row(346, 'Archivos', [['Importar ▸', null, openRefPage], ['A Blender', null, () => choose('export')], ['Exportar ▸', null, () => { exportBase(); panelPage = 'export'; drawPanel(); }]], 'tech3');
-  row(456, 'Ajustes', [['Sonido ▸', null, page('sonido')], ['Llamada ▸', null, page('llamada')], ['Tutorial', null, startTutorial], ['Colores ▸', null, page('tema')], ['Zurdo', () => zurdo, () => { setZurdo(!zurdo); toast(zurdo ? 'Modo zurdo: dibujas con la izquierda y el menú va en la derecha' : 'Modo diestro: dibujas con la derecha'); }]], 'tech4');
+  row(236, 'Vista', [['Suelo', () => state.floor, () => choose('floor')], ['Material ▸', null, page('material')], ['Fondo ▸', null, page('bg')], ['Modelo guía ▸', null, openRefPage]], 'tech2');
+  row(346, 'Ajustes', [['Sonido ▸', null, page('sonido')], ['Llamada ▸', null, page('llamada')], ['Tutorial', null, startTutorial], ['Colores ▸', null, page('tema')], ['Zurdo', () => zurdo, () => { setZurdo(!zurdo); toast(zurdo ? 'Modo zurdo: dibujas con la izquierda y el menú va en la derecha' : 'Modo diestro: dibujas con la derecha'); }]], 'tech4');
   // Idiomas: siempre en español y siempre abajo del todo, para encontrarlo en cualquier idioma.
-  W.push({ type: 'label', x: M, y: 566, head: true, text: 'Idiomas', size: 24 });
+  W.push({ type: 'label', x: M, y: 456, head: true, text: 'Idiomas', size: 24 });
   const lw = (IW - 2 * 8) / 3;
   [['es', 'Español'], ['en', 'English'], ['th', 'ไทย']].forEach(([l, name], i) => W.push({
-    type: 'button', x: M + i * (lw + 8), y: 586, w: lw, h: 56, label: name, plain: true, size: 30,
+    type: 'button', x: M + i * (lw + 8), y: 476, w: lw, h: 56, label: name, plain: true, size: 30,
     active: () => getLang() === l, onClick: () => changeLang(l),
   }));
-  W.push({ type: 'label', x: M, y: 664, size: 22, max: IW, text: 'Gatillo derecho = pulsar · stick izq. = cerrar' });
+  W.push({ type: 'label', x: M, y: 580, size: 22, max: IW, text: 'Gatillo derecho = pulsar · stick izq. = cerrar' });
+  W.push({ type: 'label', x: M, y: 620, size: 22, max: IW, text: 'Mover el panel: botón lateral derecho en una esquina' });
   return W;
 }
 // Temas: la caja de ceras del menú. Cada uno pinta panel, flor y pantalla con sus tonos.
@@ -5477,7 +5482,7 @@ const LOOK_SLIDERS = [['rough', 'Rugosidad', 0.15, 1], ['wax', 'Translucidez', 0
 function buildBrushPage() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
-  const yEnd = 640;
+  const yEnd = 660;
   W.push(panelBlock(8, yEnd - 8, CERA.blue));
   pageHead(W, 'Pincel');
   let y = 116;
@@ -5490,11 +5495,8 @@ function buildBrushPage() {
   };
   row('FORMA', [...['sphere', 'cube', 'pyramid'].map((sh) => ['shape:' + sh, `${SHAPE_ICON[sh]}  ${label('shape:' + sh)}`]), ['shape:more', '+']]);
   row('BORDE', [['edge:soft', 'Suave'], ['edge:even', 'Normal'], ['edge:hard', 'Duro']]);
-  row('TEXTURA', [['tex:plain', 'Liso'], ['tex:rough', 'Rugoso'], ['tex:dots', 'Puntos'], ['tex:stripes', 'Rayas'], ['tex:scales', 'Escamas']]);
-  y -= 16;
-  W.push({ type: 'button', x: M, y, w: IW, h: 44, size: 22, label: 'Textura en todas', active: () => optionOn('tex:all'), onClick: () => choose('tex:all') });
-  y += 74;
-  row('TRAZO', [['stroke:free', 'Libre'], ['stroke:line', 'Recto']]);
+  row('TEXTURA', [['tex:plain', 'Liso'], ['tex:rough', 'Rugoso'], ['tex:dots', 'Puntos'], ['tex:stripes', 'Rayas'], ['tex:scales', 'Escamas'], ['tex:all', 'En todas']]);
+  row('TRAZO', [['stroke:free', 'Libre'], ['stroke:line', 'Recto'], ['stroke:sens', 'Presión']]);
   W.push(panelBlock(yEnd + 8, 848, CERA.paper));
   y = yEnd + 52;
   row('SIMETRÍA', [['sym:x', 'X'], ['sym:y', 'Y'], ['sym:z', 'Z'], ['sym:radial', 'Radial'], ['sym:reset', 'Centrar']]);
@@ -5504,6 +5506,8 @@ function buildBrushPage() {
   W.push({ type: 'label', x: M, y: y + 88, size: 22, wrap: IW, text: 'Torno: deja la mano quieta y la pieza se forma al girar. Mueve el eje con la bola amarilla.' });
   y += 170;
   W.push({ type: 'label', x: M, y: y - 8, size: 20, max: IW, text: 'Simetría: coge la bola amarilla con el gatillo para moverla y girarla.' });
+  W.push({ type: 'slider', x: M, y: y + 44, w: IW, h: 28, label: 'Estabilizar (pulso firme)',
+    get: () => state.stab, set: (t) => (state.stab = Math.round(t * 20) / 20), text: () => (state.stab ? Math.round(state.stab * 100) + '%' : t('no')) });
   return W;
 }
 // Página de los sellos: una rejilla de dibujitos; primero el botón de guardar tu capa.
@@ -5591,6 +5595,37 @@ function buildAnimPage() {
       active: () => frameIndex() === k, onClick: () => { if (anim.playing) setPlaying(false); goToFrame(active, active.frames[k]); frameToast(); } });
   }
   W.push({ type: 'label', x: M, y: 1420, size: 20, max: IW, text: 'Stick derecho ←/→ cambia de fotograma · B = Play' });
+  return W;
+}
+// Animar, como pestaña propia (antes escondida dentro de las capas): todo en una columna.
+function buildAnimTab() {
+  const W = [];
+  const M = 32, IW = PW - 2 * M;
+  const n = active.frames.length, i = frameIndex();
+  W.push(panelBlock(8, 684, CERA.blue));
+  W.push({ type: 'label', x: M, y: 46, head: true, size: 28, max: IW, text: active.name + '  ·  ' + t('Fotograma {0} de {1}', i + 1, n) });
+  const bw = (IW - 2 * 10) / 3;
+  W.push({ type: 'button', x: M, y: 74, w: bw, h: 92, size: 64, label: '◂', group: 'tr', onClick: () => stepFrame(-1) });
+  W.push({ type: 'button', x: M + bw + 10, y: 74, w: bw, h: 92, size: 34, label: anim.playing ? 'Pausa' : 'Play', group: 'tr', active: () => anim.playing, onClick: () => setPlaying(!anim.playing) });
+  W.push({ type: 'button', x: M + 2 * (bw + 10), y: 74, w: bw, h: 92, size: 64, label: '▸', group: 'tr', onClick: () => stepFrame(1) });
+  const hw = (IW - 10) / 2;
+  W.push({ type: 'button', x: M, y: 180, w: hw, h: 70, size: 28, fill: CERA.yellow, label: '+ Fotograma', group: 'fr', onClick: () => addFrame(true) });
+  W.push({ type: 'button', x: M + hw + 10, y: 180, w: hw, h: 70, size: 26, label: 'Borrar fotograma', group: 'fr', onClick: deleteFrame });
+  if (n > 1) {
+    W.push({ type: 'slider', x: M, y: 296, w: IW, h: 28, label: 'Velocidad',
+      get: () => (anim.fps - 2) / 22, set: (v) => { anim.fps = Math.round(2 + v * 22); live.anim(); }, text: () => t('{0} por segundo', anim.fps) });
+    W.push({ type: 'button', x: M, y: 346, w: IW, h: 56, size: 24, label: 'Ver el de antes y el de después', active: () => anim.onion,
+      onClick: () => { anim.onion = !anim.onion; paintOnion(); drawPanel(); } });
+    const rows = 4, first = Math.max(0, Math.min(n - rows, i - 1));
+    for (let k = first; k < Math.min(n, first + rows); k++) {
+      W.push({ type: 'button', x: M, y: 420 + (k - first) * 62, w: IW, h: 54, size: 24, plain: true, dot: active.color, label: t('Fotograma {0}', k + 1),
+        active: () => frameIndex() === k, onClick: () => { if (anim.playing) setPlaying(false); goToFrame(active, active.frames[k]); frameToast(); } });
+    }
+    W.push({ type: 'label', x: M, y: 676, size: 20, max: IW, text: 'Stick derecho ←/→ cambia de fotograma · B = Play' });
+  } else {
+    ['Anima la capa que tienes elegida:', '1. Pulsa «+ Fotograma»: es una copia.', '2. Cambia algo: mueve, añade, quita.', '3. Repite y dale a Play.']
+      .forEach((text, k) => W.push({ type: 'label', x: M, y: 310 + k * 48, size: 26, max: IW, text }));
+  }
   return W;
 }
 function openRefPage() { panelPage = 'refs'; drawPanel(); refreshMacRefs(); }
@@ -5832,7 +5867,8 @@ function xrFrame(dt) {
   }
   xr.blockedPrev = blocked;
   // Con manos no hay cartel de herramienta en la mano izquierda: solo sale mientras hay un aviso que leer.
-  hud3d.visible = handL ? performance.now() < hudMsgUntil : !panel3d.visible || xr.panelPinned;
+  // Manos libres: el cartelito negro del mando izquierdo solo sale un momento con un aviso.
+  hud3d.visible = performance.now() < hudMsgUntil;
   const rayHost = right?.userData.aim || right;
   if (rayHost && ray.parent !== rayHost) rayHost.add(ray);
   const gpL = left?.userData.src.gamepad, gpR = right?.userData.src.gamepad;
@@ -5848,7 +5884,7 @@ function xrFrame(dt) {
   // Manos: el agarre izquierdo mantenido mientras la derecha usa una herramienta la invierte
   // (Añadir quita, Inflar desinfla…) y entonces no agarra el modelo.
   const handInv = handL && !!gpL?.buttons[1]?.pressed && (gpR?.buttons[0]?.value || 0) > 0.08;
-  const gL = !!gpL?.buttons[1]?.pressed && !handInv, gR = !!gpR?.buttons[1]?.pressed;
+  const gL = !!gpL?.buttons[1]?.pressed && !handInv, gR = !!gpR?.buttons[1]?.pressed && !xr.panelDrag && !xr.gripHover; // agarrando una esquina del panel, el modelo se queda quieto
   const mode = gL && gR ? 'scale' : gL ? 'grabL' : gR ? 'grabR' : 'none';
   if (mode !== 'none') {
     xr.follow = false;
@@ -5979,6 +6015,7 @@ function xrFrame(dt) {
   // El botón fijo de Foto PNG va antes que todo: si apuntas a él, el gatillo es para él.
   if (fotoBtnFrame(right, trigDown)) { trig = 0; trigDown = false; }
 
+  xr.gripHover = false;
   // Panel izquierdo abierto: el mando derecho apunta con un rayo.
   if (panel3d.visible && !xr.stroking) {
     const aim = right.userData.aim || right;
@@ -5997,8 +6034,12 @@ function xrFrame(dt) {
       xr.trigLock = true; // un dedo en el panel no esculpe
     } else xr.pokeDown = xr.pokePrev = false;
     // Tirando de una esquina: el panel va con el mando y se queda donde lo sueltes.
+    // Se agarra con el botón lateral (agarre), no con el gatillo: con el gatillo, al elegir un botón
+    // cerca de una esquina el panel se iba con el mando y el joystick lo agrandaba.
+    const sqz = !!gpR.buttons[1]?.pressed;
+    const sqzPrev = xr.sqzPanelPrev; xr.sqzPanelPrev = sqz;
     if (xr.panelDrag) {
-      if (trigDown) {
+      if (sqz) {
         tmpM.multiplyMatrices(right.matrixWorld, xr.panelDrag).decompose(panel3d.position, panel3d.quaternion, tmpS);
         // Joystick adelante / atrás: más grande / más pequeño.
         if (Math.abs(ay) > 0.2) panel3d.scale.setScalar(THREE.MathUtils.clamp(panel3d.scale.x * Math.exp(-ay * dt * 1.2), 0.4, 2.5));
@@ -6014,7 +6055,8 @@ function xrFrame(dt) {
     const gripHit = panelGrips.find((g) => panelRay.ray.distanceToPoint(g.getWorldPosition(vT0)) < 0.012 * panel3d.scale.x);
     const near = panelGrips.find((g) => tipW.distanceTo(g.getWorldPosition(vT0)) < 0.03);
     panelGrips.forEach((g) => g.scale.setScalar(g === gripHit || g === near ? 1.6 : 1));
-    if ((gripHit || near) && trigDown && !xr.trigPrev && !poke) {
+    xr.gripHover = !!(gripHit || near);
+    if ((gripHit || near) && sqz && !sqzPrev && !poke) {
       xr.panelPinned = true;
       scene.attach(panel3d);
       panel3d.updateMatrixWorld();
