@@ -138,6 +138,10 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserv
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
+// Nitidez en las gafas: menos «foveación» (borroso fuera del centro, donde suele estar el panel)
+// y un poco más de resolución de lo que pinta el visor.
+renderer.xr.setFoveation(0.15);
+renderer.xr.setFramebufferScaleFactor(1.2);
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();

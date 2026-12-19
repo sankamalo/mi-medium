@@ -11,7 +11,7 @@ export const CLIENT_ID = Math.random().toString(36).slice(2, 10);
 const qsMac = new URLSearchParams(location.search).get('mac');
 try { if (qsMac !== null) localStorage.setItem('miMediumMac', qsMac.trim()); } catch {}
 // Abierta desde GitHub sin nada guardado: el Mac de casa, ya puesto. Se cambia en Técnico → Mac.
-const DEFAULT_MAC = '192.168.1.23:8443';
+const DEFAULT_MAC = '192.168.1.31:8443';
 let savedMac = '';
 try { savedMac = localStorage.getItem('miMediumMac') || ''; } catch {}
 if (!savedMac && location.hostname.endsWith('github.io')) savedMac = DEFAULT_MAC;
