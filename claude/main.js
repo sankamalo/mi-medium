@@ -6937,25 +6937,48 @@ function spectatorPose(m) {
   spec.lastPose = m;
   webcam.push(m);
   // Con la webcam, la pose se aplica con retraso en spectatorFrame.
-  if (spec.view !== 'webcam') applyPose(m);
+  if (spec.view !== 'webcam') applyPose(m, spec.glided);
+  spec.glided = true;
 }
-function applyPose(m) {
+// smooth: las gafas mandan ~30 poses/s; en vez de plantar cada una de golpe (iba a saltitos),
+// la figura, los mandos y el cursor se deslizan hacia la última en cada fotograma (glidePose).
+function applyPose(m, smooth = false) {
   const [x, y, z, qx, qy, qz, qw, s] = m.model;
-  model.position.set(x, y, z);
-  model.quaternion.set(qx, qy, qz, qw);
-  model.scale.setScalar(s);
+  const firstSeen = (o, show) => smooth && show && !o.visible;
+  if (!smooth) {
+    model.position.set(x, y, z);
+    model.quaternion.set(qx, qy, qz, qw);
+    model.scale.setScalar(s);
+  }
   headMesh.position.fromArray(m.head, 0);
   headMesh.quaternion.fromArray(m.head, 3);
   m.hands.forEach((h, i) => {
+    const snap = !smooth || firstSeen(handMeshes[i], !!h);
     handMeshes[i].visible = !!h;
-    if (h) { handMeshes[i].position.fromArray(h, 0); handMeshes[i].quaternion.fromArray(h, 3); }
+    if (h && snap) { handMeshes[i].position.fromArray(h, 0); handMeshes[i].quaternion.fromArray(h, 3); }
   });
   applyExtras(m);
+  const snapC = !smooth || firstSeen(cursor, !!m.cursor);
   cursor.visible = !!m.cursor;
   if (m.cursor) {
-    cursor.position.fromArray(m.cursor, 0);
-    cursor.scale.setScalar(m.cursor[3]);
+    if (snapC) { cursor.position.fromArray(m.cursor, 0); cursor.scale.setScalar(m.cursor[3]); }
     cursor.material.color.set(m.cursor[4]);
+  }
+}
+const _gv = new THREE.Vector3(), _gq = new THREE.Quaternion();
+function glidePose(m, dt) {
+  const k = 1 - Math.exp(-dt / 0.035); // alcanza la pose en unos 35 ms: suave pero sin retraso
+  model.position.lerp(_gv.fromArray(m.model, 0), k);
+  model.quaternion.slerp(_gq.fromArray(m.model, 3), k);
+  model.scale.setScalar(model.scale.x + (m.model[7] - model.scale.x) * k);
+  m.hands.forEach((h, i) => {
+    if (!h) return;
+    handMeshes[i].position.lerp(_gv.fromArray(h, 0), k);
+    handMeshes[i].quaternion.slerp(_gq.fromArray(h, 3), k);
+  });
+  if (m.cursor) {
+    cursor.position.lerp(_gv.fromArray(m.cursor, 0), k);
+    cursor.scale.setScalar(cursor.scale.x + (m.cursor[3] - cursor.scale.x) * k);
   }
 }
 
@@ -7050,6 +7073,7 @@ function spectatorFrame(dt) {
   if (flower.group.visible) { flower.update(dt); flower.fired = null; } // se mira, no se elige
   // El suelo va con la cabeza, como en las gafas (sus líneas se quedan quietas).
   if (p) floor.position.set(p.head[0], 0, p.head[2]);
+  if (p && spec.view !== 'webcam') glidePose(p, dt);
   if (spec.view === 'webcam') {
     const d = webcam.delayed();
     if (d) applyPose(d);

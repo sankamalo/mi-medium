@@ -52,7 +52,7 @@ export class Live {
     this.onMessage = onMessage;
     this.queue = [];
     this.pose = null;
-    this.timer = setInterval(() => this.flush(), 50);
+    this.timer = setInterval(() => this.flush(), 33); // ~30 veces/s: el espejo va más fluido
     server.listeners.push((ok) => (ok ? this.connect() : this.disconnect()));
     if (server.ok) this.connect();
   }
