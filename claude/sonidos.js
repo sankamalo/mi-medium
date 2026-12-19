@@ -171,6 +171,42 @@ const TOOL_FEEL = {
   grab: { g: 'knead', still: 0, fast: 13, extra: 'bubble', every: 0.1 },
   pinch: { g: 'knead', still: 3, fast: 12, extra: 'bubble', every: 0.16 },
 };
+// Sonidos GRABADOS de bibliotecas libres (CC0, dominio público: ver sonidos/LICENCIAS.txt).
+// k_ = Kenney «Interface Sounds» · o_ = OpenGameArt: «Pop sounds», «Squish sounds» y «Children's Xylophone».
+// nombre: { f: archivos (se elige uno al azar), v: volumen, semi: tono de base, at/dur: trozo del archivo }
+const S = 'sonidos/';
+const REAL = {
+  tick: { f: ['k_tick_001', 'k_tick_002', 'k_tick_004'], v: 0.22 },
+  dial: { f: ['k_scroll_001', 'k_scroll_002', 'k_scroll_003', 'k_scroll_004', 'k_scroll_005'], v: 0.2 },
+  clic: { f: ['o_pop2', 'o_pop4', 'o_pop7', 'o_pop9'], v: 0.5 },
+  thock: { f: ['k_toggle_001', 'k_toggle_002', 'k_toggle_003', 'k_toggle_004'], v: 0.5 },
+  pop: { f: ['o_pop1', 'o_pop3', 'o_pop6', 'o_pop8'], v: 0.55 },
+  dup: { f: ['o_squishpop'], v: 0.6 },
+  plip: { f: ['k_drop_001', 'k_drop_002', 'k_drop_003', 'k_drop_004'], v: 0.4 },
+  open: { f: ['k_maximize_001', 'k_maximize_003', 'k_maximize_006'], v: 0.32 },
+  close: { f: ['k_minimize_001', 'k_minimize_003', 'k_minimize_006'], v: 0.3 },
+  press: { f: ['k_click_001', 'k_click_002', 'k_click_003'], v: 0.35 },
+  release: { f: ['k_click_004', 'k_click_005'], v: 0.25 },
+  grab: { f: ['o_squish_01', 'o_squish_02', 'o_squish_03'], v: 0.5 },
+  drop: { f: ['o_squishsplat_impact', 'o_squish_05'], v: 0.5 },
+  poof: { f: ['o_pop5'], v: 0.45 },
+  rattle: { f: ['k_scratch_001', 'k_scratch_002', 'k_scratch_003'], v: 0.35 },
+  note: { f: ['o_xilofono2'], v: 0.55, at: 0.225, dur: 0.6, semi: -4 },
+  sweep: { f: ['o_xilofono1'], v: 0.5 },
+  // Los granitos de esculpir: blandiblú, burbujas y lápiz de cera que raspa.
+  squish: { f: ['o_squish_01', 'o_squish_02', 'o_squish_03', 'o_squish_04', 'o_squish_05', 'o_squish_06'], v: 0.16 },
+  knead: { f: ['o_squish_04', 'o_squish_05', 'o_squish_06'], v: 0.18, semi: -5 },
+  bubble: { f: ['o_pop7', 'o_pop9', 'o_pop2'], v: 0.14, semi: 3 },
+  scrape: { f: ['k_scratch_001', 'k_scratch_002', 'k_scratch_003', 'k_scratch_004', 'k_scratch_005'], v: 0.12 },
+  silk: { f: ['k_scroll_001', 'k_scroll_003', 'k_scroll_005'], v: 0.07, semi: -7 },
+};
+// Con los grabados, también Añadir, Pintar y Suavizar suenan a granitos de verdad (no a un bucle fabricado).
+const REAL_FEEL = {
+  add: { g: 'squish', still: 4, fast: 16, extra: 'bubble', every: 0.18 },
+  paint: { g: 'scrape', still: 4, fast: 20, vol: 0.9 },
+  smooth: { g: 'silk', still: 3, fast: 14, extra: 'squish', every: 0.12 },
+};
+
 const VARIANTS = 7, MAX_VOICES = 14;
 // Pentatónica: cualquier orden de notas suena bien, así la flor es casi un instrumento.
 export const PENTATONIC = [0, 2, 4, 7, 9];
@@ -186,7 +222,10 @@ class Sonidos {
     this.muted = false; // el espejo del Mac no suena
     this.grainAt = 0;
     this.addSound = 'slime';
+    this.real = true; // grabados (por defecto) o los fabricados de antes
+    this.samples = {}; // nombre → [{ buf, at, dur }]
     try {
+      if (localStorage.getItem('plastilinaSonidosReales') === '0') this.real = false;
       const v = parseFloat(localStorage.getItem('plastilinaSonido'));
       if (v >= 0 && v <= 1) this.volume = v;
       const a = localStorage.getItem('plastilinaAnadir');
@@ -215,12 +254,44 @@ class Sonidos {
       limit.release.value = 0.12;
       this.master.connect(air).connect(limit).connect(this.ctx.destination);
       this.held = new Continuo(this.ctx, this.master);
+      this.loadReal();
       // Listos antes de apretar, sin tirones.
       setTimeout(() => this.held.prepare(this.addSound), 300);
       setTimeout(() => this.held.prepare('spray'), 700);
       setTimeout(() => this.held.prepare('dedo'), 1100);
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+
+  // Se cargan una vez, en segundo plano; mientras tanto suenan los de antes.
+  loadReal() {
+    if (this.realLoading || !this.ctx) return;
+    this.realLoading = true;
+    const files = {};
+    for (const def of Object.values(REAL)) for (const f of def.f) files[f] = null;
+    const ext = (f) => (f.startsWith('o_xilofono') ? '.ogg' : '.wav');
+    Promise.all(Object.keys(files).map((f) => fetch(new URL(S + f + ext(f), import.meta.url)).then((r) => r.arrayBuffer())
+      .then((a) => this.ctx.decodeAudioData(a)).then((b) => { files[f] = b; }, () => {})))
+      .then(() => {
+        for (const [name, def] of Object.entries(REAL)) {
+          const list = def.f.map((f) => files[f]).filter(Boolean).map((buf) => {
+            // Sin silencio delante: empieza justo en el golpe.
+            const d = buf.getChannelData(0), from = Math.floor((def.at || 0) * buf.sampleRate);
+            let peak = 0;
+            for (let i = from; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
+            let i0 = from;
+            while (i0 < d.length && Math.abs(d[i0]) < peak * 0.04) i0++;
+            const at = Math.max(from, i0 - 32) / buf.sampleRate;
+            return { buf, at, dur: def.dur || buf.duration - at, k: 0.7 / (peak || 1) };
+          });
+          if (list.length) this.samples[name] = list;
+        }
+      });
+  }
+  setReal(on) {
+    this.real = on;
+    try { localStorage.setItem('plastilinaSonidosReales', on ? '1' : '0'); } catch {}
+    this.strokeEnd();
   }
 
   setVolume(v) {
@@ -270,7 +341,7 @@ class Sonidos {
   // semi: subir o bajar semitonos · vol: fuerza · pan: -1 izquierda … 1 derecha ·
   // tuned: sin desafinar (notas) · delay: segundos de espera
   play(name, { semi = 0, vol = 1, pan = 0, tuned = false, delay = 0 } = {}) {
-    if (this.muted || !this.volume || !SOUNDS[name]) return;
+    if (this.muted || !this.volume || !(SOUNDS[name] || REAL[name])) return;
     this.unlock();
     if (!this.ctx || this.voices >= MAX_VOICES) return;
     // Aún dormido: se despierta y suena este, sin acumular nada que luego salga de golpe.
@@ -281,15 +352,26 @@ class Sonidos {
       }
       return;
     }
-    const now = this.ctx.currentTime, def = SOUNDS[name], st = this.last[name] || (this.last[name] = { v: -1, at: -9, run: 0 });
+    const now = this.ctx.currentTime, def = SOUNDS[name] || [0, 0, 60], st = this.last[name] || (this.last[name] = { v: -1, at: -9, run: 0 });
     const since = (now - st.at) * 1000;
     if (!delay && since < def[2]) return;
     // Si insistes con el mismo sonido, se va apagando: nunca llega a cansar.
     st.run = since < 350 ? Math.min(st.run + 1, 6) : 0;
     st.at = now;
-    st.v = this.variant(name, st.v);
+    if (!(this.real && this.samples[name])) st.v = this.variant(name, st.v);
     const src = this.ctx.createBufferSource();
-    src.buffer = this.bank[name][st.v];
+    const real = this.real && this.samples[name], R = real ? REAL[name] : null;
+    let pick = null;
+    if (real) {
+      // Uno de los grabados, distinto del último.
+      let i = Math.floor(Math.random() * real.length);
+      if (real.length > 1 && i === st.r) i = (i + 1) % real.length;
+      st.r = i;
+      pick = real[i];
+      src.buffer = pick.buf;
+      semi += R.semi || 0;
+      vol *= R.v * pick.k * 1.4;
+    } else src.buffer = this.bank[name][st.v];
     const wobble = tuned ? 0 : rnd(-0.55, 0.55);
     src.playbackRate.value = 2 ** ((semi + wobble) / 12);
     const g = this.ctx.createGain();
@@ -305,7 +387,8 @@ class Sonidos {
     src.connect(g);
     this.voices++;
     src.onended = () => { this.voices--; g.disconnect(); if (tail !== g) tail.disconnect(); };
-    src.start(now + delay + rnd(0, 0.004));
+    if (pick) src.start(now + delay + rnd(0, 0.004), pick.at, pick.dur);
+    else src.start(now + delay + rnd(0, 0.004));
   }
 
   // Unas notas seguidas de kalimba.
@@ -318,7 +401,8 @@ class Sonidos {
   }
   saved() { this.chime([0, 7], 0.11, 0.7); }
   party() {
-    this.chime([-5, 0, 4, 7, 12], 0.11);
+    if (this.real && this.samples.sweep) this.play('sweep', { tuned: true });
+    else this.chime([-5, 0, 4, 7, 12], 0.11);
     for (let i = 0; i < 7; i++) this.play('bubble', { semi: rnd(-4, 7), vol: 1.4, delay: 0.5 + i * rnd(0.05, 0.09) });
   }
 
@@ -326,7 +410,7 @@ class Sonidos {
   // Son granitos sueltos al azar y no un bucle: nunca dos pasadas suenan igual, y en el aire no suena.
   stroke(tool, speed, pressure, dt, touching, semi = 0) {
     if (this.muted || !this.ctx || !touching) return;
-    const f = TOOL_FEEL[tool] || TOOL_FEEL.smooth;
+    const f = (this.real && this.samples.squish && REAL_FEEL[tool]) || TOOL_FEEL[tool] || TOOL_FEEL.smooth;
     if (f.hold) {
       if (!this.volume) return;
       const id = f.hold === 'add' ? this.addSound : f.hold;

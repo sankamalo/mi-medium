@@ -1,0 +1,9 @@
+Sonidos de La Plastilina (versión Claude). Todos son de dominio público (CC0 1.0):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+k_*  Kenney, «Interface Sounds» (www.kenney.nl) — CC0.
+o_pop*        «Pop sounds», OpenGameArt.org — CC0.
+o_squish*     «Squish sounds effects» (EZduzziteh), OpenGameArt.org — CC0.
+o_xilofono*   «Children's Xylophone» (AntumDeluge), OpenGameArt.org — CC0.
+
+Convertidos a mono 22 kHz. No hace falta citar a nadie, pero se agradece.

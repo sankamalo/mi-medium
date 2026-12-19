@@ -6,7 +6,7 @@ import { meshRegion, packChunk, mergeChunks, quadsToTris, quadsToLines, toOBJ, p
 import { RadialMenu, LABELS, TOOL_COLORS, SHAPE_ICON } from './radial.js';
 import { toFBX } from './fbx.js';
 import { createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from './flor.js';
-import { CanvasPanel, CERA, kanit, mali } from './panel.js';
+import { CanvasPanel, CERA, kanit, mali, TEMAS, setTema, iconListeners } from './panel.js';
 import { parseModel, refType, REF_TYPES } from './referencia.js';
 import { STAMPS, addOwnStamp, removeOwnStamp, stampFromGrid, stampThumb } from './sellos.js';
 import { Live, fetchBlob, pack, unpack, API, server, checkServer, CLIENT_ID } from './live.js';
@@ -3940,6 +3940,7 @@ setControl(control);
 lado.zurdo = zurdo;
 setZurdoTextos(zurdo);
 $('ctlZurdo')?.classList.toggle('on', zurdo);
+document.querySelectorAll('#temaRow button').forEach((b) => b.addEventListener('click', () => applyTema(b.dataset.tema)));
 $('ctlZurdo')?.addEventListener('click', () => { setZurdo(!zurdo); toast(zurdo ? 'Modo zurdo: dibujas con la izquierda y el menú va en la derecha' : 'Modo diestro: dibujas con la derecha'); });
 btnAR.onclick = () => startXR('immersive-ar');
 btnVR.onclick = () => startXR('immersive-vr');
@@ -4747,6 +4748,7 @@ const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANE
 let delLayerUntil = 0, obraNuevaUntil = 0;
 let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta encima de ellas
 const panel = new CanvasPanel(CW, CH, buildPanel);
+iconListeners.add(() => drawPanel());
 panel.onFeel = (kind, w, v) => {
   if (kind === 'hover') return sfx.play('tick', { vol: 0.8, semi: PENTATONIC[Math.abs(Math.round(w.x + w.y)) % 5], pan: -0.2 });
   if (kind === 'step') return sfx.play('dial', { semi: v * 12 - 4, pan: -0.2 });
@@ -4847,7 +4849,7 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
 const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color y capas', CERA.paper], ['obra', 'Obra', CERA.red]]];
 const panelTab = ['brush', 'color'];
-const PANEL_PAGES = { sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
+const PANEL_PAGES = { tema: buildTemaPage, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
@@ -4898,8 +4900,8 @@ function buildSencillo() {
   const W = [];
   const M = 32, IW = PW - 2 * M, hw = (IW - 12) / 2;
   W.push({ type: 'block', x: 8, y: 8, w: PW - 16, h: CH - 16, color: CERA.paper });
-  W.push({ type: 'button', x: M, y: 28, w: hw, h: 92, size: 36, label: 'Simetría', active: () => symOn(), onClick: () => choose('sym') });
-  W.push({ type: 'button', x: M + hw + 12, y: 28, w: hw, h: 92, size: 36, label: '↶ Deshacer', onClick: () => undo() });
+  W.push({ type: 'button', x: M, y: 24, w: hw, h: 100, size: 36, plain: true, icon: 'sym', label: 'Simetría', active: () => symOn(), onClick: () => choose('sym') });
+  W.push({ type: 'button', x: M + hw + 12, y: 24, w: hw, h: 100, size: 36, plain: true, icon: 'undo', label: 'Deshacer', onClick: () => undo() });
   W.push({
     type: 'slider', x: M, y: 168, w: IW, h: 30, label: 'Tamaño',
     get: () => radiusToT(state.radius), set: (v) => (state.radius = tToRadius(v)),
@@ -4915,7 +4917,7 @@ function buildSencillo() {
   }));
   const yl = 476, rows = 3;
   W.push({ type: 'label', x: M, y: yl, head: true, text: 'CAPAS', size: 28 });
-  W.push({ type: 'button', x: PW - M - 120, y: yl - 28, w: 120, h: 52, label: '+ Capa', size: 24, onClick: newLayer });
+  W.push({ type: 'button', x: PW - M - 120, y: yl - 28, w: 120, h: 52, label: '+ Capa', icon: 'layers', size: 22, onClick: newLayer });
   // Quitar capa y obra nueva piden un segundo toque (en las gafas no hay ventana de confirmar).
   const armDel = performance.now() < delLayerUntil;
   W.push({ type: 'button', x: PW - M - 248, y: yl - 28, w: 120, h: 52, label: armDel ? '¿Seguro?' : '− Capa', size: 22, active: () => armDel, onClick: () => {
@@ -4934,14 +4936,14 @@ function buildSencillo() {
     W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 52, label: L.visible ? 'Ver' : '—', size: 20, onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
   });
   const armNew = performance.now() < obraNuevaUntil;
-  W.push({ type: 'button', x: M, y: CH - 84, w: 220, h: 60, size: 24, label: armNew ? '¿Seguro?' : '✦ Obra nueva', active: () => armNew, onClick: async () => {
+  W.push({ type: 'button', x: M, y: CH - 84, w: 220, h: 60, size: 24, plain: true, icon: armNew ? null : 'star', label: armNew ? '¿Seguro?' : 'Obra nueva', active: () => armNew, onClick: async () => {
     if (performance.now() < obraNuevaUntil) { obraNuevaUntil = 0; await newObra(); }
     else { obraNuevaUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
     drawPanel();
   } });
   W.push({ type: 'label', x: M + 232, y: CH - 62, size: 17, max: IW - 230 - 244, text: 'X / Y: menú' });
   W.push({ type: 'label', x: M + 232, y: CH - 38, size: 17, max: IW - 230 - 244, text: 'X/Y + gatillo: borrar' });
-  W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, label: '＋ Todo el menú', onClick: () => setSencillo(false) });
+  W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, plain: true, label: 'Todo el menú', icon: 'add', onClick: () => setSencillo(false) });
   return W;
 }
 // Cambia entre el panel sencillo y el de siempre. El panel 3D mide lo mismo; en sencillo solo se usa
@@ -4972,6 +4974,10 @@ function placeSencillo() {
 // ---------- Lo que más usas ----------
 // Se cuenta solo en estas gafas (o este Mac) y no sale de aquí. Los botones de «Lo que más usas» se fijan
 // al abrir la app con lo de las sesiones anteriores: así no cambian de sitio mientras trabajas.
+// Dibujito de cada botón de «Lo que más usas» (los SVG de iconos/).
+const FAV_ICON = { add: 'add', remove: 'remove', inflate: 'inflate', flatten: 'flatten', grab: 'grab', move: 'move', paint: 'paint', pinch: 'pinch', crease: 'crease',
+  smooth: 'tool-dedo', sym: 'sym', 'sym:lathe': 'sym-lathe', text: 'text', shapes: 'shape-sphere', 'page:sellos': 'star', 'page:material': 'palette',
+  'tool:palillo': 'tool-palillo', 'tool:cuter': 'tool-cuter', 'tool:cuchara': 'tool-cuchara', 'tool:dedo': 'tool-dedo', 'tool:rodillo': 'tool-rodillo', 'tool:espatula': 'tool-espatula' };
 const FAV = {
   ...Object.fromEntries(TOOL_KEYS.map((k) => [k, { label: () => ({ move: 'Mover', grab: 'Arrastrar', smooth: 'Suaviz.' }[k] || label(k)), go: () => choose(k), on: () => state.tool === k && !clayTool }])),
   ...Object.fromEntries(['tool:palillo', 'tool:cuter', 'tool:cuchara', 'tool:dedo', 'tool:rodillo', 'tool:espatula'].map((k) => [k, { label: () => label(k), go: () => choose(k), on: () => clayTool === k }])),
@@ -5064,7 +5070,7 @@ function buildBrushTab() {
   const fw = (IW - 4 * 8) / 5;
   favorites.forEach((k, i) => W.push({
     type: 'button', x: M + (i % 5) * (fw + 8), y: 300 + Math.floor(i / 5) * 68, w: fw, h: 58, size: 22, group: 'fav',
-    label: FAV[k].label(), active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
+    label: FAV[k].label(), icon: FAV_ICON[k], plain: true, active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
   }));
   const tw2 = (IW - 10) / 2;
   W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Todo ▸', size: 28, onClick: () => { panelPage = 'todo'; drawPanel(); } });
@@ -5236,7 +5242,7 @@ function buildTechTab() {
   });
   row(236, 'Vista', [['Simetría', () => symOn(), () => choose('sym')], ['Suelo', () => state.floor, () => choose('floor')], ['Material ▸', null, page('material')], ['Fondo ▸', null, page('bg')]], 'tech2');
   row(346, 'Archivos', [['Importar ▸', null, openRefPage], ['A Blender', null, () => choose('export')], ['Exportar ▸', null, () => { exportBase(); panelPage = 'export'; drawPanel(); }]], 'tech3');
-  row(456, 'Ajustes', [['Sonido ▸', null, page('sonido')], ['Llamada ▸', null, page('llamada')], ['Tutorial', null, startTutorial], ['Zurdo', () => zurdo, () => { setZurdo(!zurdo); toast(zurdo ? 'Modo zurdo: dibujas con la izquierda y el menú va en la derecha' : 'Modo diestro: dibujas con la derecha'); }]], 'tech4');
+  row(456, 'Ajustes', [['Sonido ▸', null, page('sonido')], ['Llamada ▸', null, page('llamada')], ['Tutorial', null, startTutorial], ['Colores ▸', null, page('tema')], ['Zurdo', () => zurdo, () => { setZurdo(!zurdo); toast(zurdo ? 'Modo zurdo: dibujas con la izquierda y el menú va en la derecha' : 'Modo diestro: dibujas con la derecha'); }]], 'tech4');
   // Idiomas: siempre en español y siempre abajo del todo, para encontrarlo en cualquier idioma.
   W.push({ type: 'label', x: M, y: 566, head: true, text: 'Idiomas', size: 24 });
   const lw = (IW - 2 * 8) / 3;
@@ -5247,21 +5253,69 @@ function buildTechTab() {
   W.push({ type: 'label', x: M, y: 668, size: 18, max: IW, text: 'Gatillo derecho = pulsar · clic stick izq. = cerrar · esquinas amarillas = mover el panel' });
   return W;
 }
+// Temas: la caja de ceras del menú. Cada uno pinta panel, flor y pantalla con sus tonos.
+let tema = 'ceras';
+try { if (TEMAS[localStorage.getItem('plastilinaTema')]) tema = localStorage.getItem('plastilinaTema'); } catch {}
+function recolorScene(swap) {
+  const from = Object.entries(swap).map(([a, b]) => [new THREE.Color(a), new THREE.Color(b)]);
+  if (!from.length) return;
+  const near = (c, d) => Math.abs(c.r - d.r) + Math.abs(c.g - d.g) + Math.abs(c.b - d.b) < 0.012;
+  // El panel, la flor y la rueda no siempre cuelgan de la escena (fuera de las gafas): se miran aparte.
+  const seen = new Set();
+  for (const root of [scene, panel3d, flower.group, hud3d, wheelPanel]) root?.traverse((o) => {
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) {
+      if (!m.color || m.userData?.noTema || seen.has(m)) continue;
+      seen.add(m);
+      const hit = from.find(([a]) => near(m.color, a));
+      if (hit) m.color.copy(hit[1]);
+    }
+  });
+}
+function applyTema(id, save = true) {
+  tema = TEMAS[id] ? id : 'ceras';
+  recolorScene(setTema(tema));
+  const st = document.documentElement.style;
+  for (const k of ['blue', 'red', 'yellow', 'paper', 'ink', 'soft', 'hover']) st.setProperty('--' + k, CERA[k]);
+  document.querySelectorAll('#temaRow button').forEach((b) => b.classList.toggle('on', b.dataset.tema === tema));
+  if (save) try { localStorage.setItem('plastilinaTema', tema); } catch {}
+  updateHud();
+  drawPanel();
+}
+function buildTemaPage() {
+  const W = [];
+  const M = 32, IW = PW - 2 * M;
+  W.push(panelBlock(8, 92, CERA.ink));
+  pageHead(W, 'Colores');
+  W.push(panelBlock(108, 560, CERA.paper));
+  W.push({ type: 'label', x: M, y: 150, size: 26, text: 'Elige tu caja de ceras:' });
+  Object.entries(TEMAS).forEach(([id, tm], i) => {
+    const y = 186 + i * 92;
+    W.push({ type: 'button', x: M, y, w: IW, h: 78, size: 34, plain: true, label: tm.name, fill: tm.paper, dot: tm.blue, group: 'tema', active: () => tema === id, onClick: () => { applyTema(id); sfx.play('pop', { semi: i * 2 }); } });
+    [tm.red, tm.yellow, tm.ink].forEach((c, k) => W.push({ type: 'swatch', x: PW - M - 60 - k * 52, y: y + 15, w: 46, h: 46, color: c, active: () => false, onClick: () => applyTema(id) }));
+  });
+  return W;
+}
 function buildSoundPage() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 92, CERA.ink));
   pageHead(W, 'Sonido');
-  W.push(panelBlock(108, 300, CERA.paper));
+  W.push(panelBlock(108, 360, CERA.paper));
   W.push({
     type: 'slider', x: M, y: 180, w: IW, h: 34, label: 'Sonidos',
     get: () => sfx.volume, set: (v) => sfx.setVolume(Math.round(v * 20) / 20),
     text: () => (sfx.volume ? Math.round(sfx.volume * 100) + '%' : t('no')),
   });
-  W.push({ type: 'label', x: M, y: 262, size: 24, text: 'Sonido de Añadir' });
+  W.push({ type: 'label', x: M, y: 252, size: 24, text: 'Qué sonidos' });
+  [['Grabados', true], ['Fabricados', false]].forEach(([l, on], i) => W.push({
+    type: 'button', x: M + i * ((IW - 8) / 2 + 8), y: 272, w: (IW - 8) / 2, h: 56, label: l, size: 22, group: 'real',
+    active: () => sfx.real === on, onClick: () => { sfx.setReal(on); sfx.play('pop'); drawPanel(); },
+  }));
+  W.push({ type: 'label', x: M, y: 352, size: 24, text: 'Sonido de Añadir (fabricados)' });
   const sw = (IW - 3 * 8) / 4;
   Object.entries(OPCIONES).forEach(([id, op], i) => W.push({
-    type: 'button', x: M + i * (sw + 8), y: 288, w: sw, h: 60, label: op.name, size: 22, group: 'addSound',
+    type: 'button', x: M + i * (sw + 8), y: 372, w: sw, h: 56, label: op.name, size: 22, group: 'addSound',
     active: () => sfx.addSound === id, onClick: () => { sfx.setAddSound(id); drawPanel(); },
   }));
   return W;
@@ -7686,5 +7740,6 @@ if (!SPECTATOR) {
 
 buildFavRow();
 updateHud();
-window.__miMedium = { get sencillo() { return sencillo; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+applyTema(tema, false);
+window.__miMedium = { get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };

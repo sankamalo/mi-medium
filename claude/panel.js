@@ -11,15 +11,153 @@ import { t } from './i18n.js';
 //   tab: label, color, active(), onClick()
 //   label: text, size, head (letra de botón), max (encoge para caber), wrap (ancho: corta en líneas)
 
-// La caja de ceras, en pastel: los bloques van en azul, coral, papel y tinta; el amarillo mantequilla es
-// siempre «esto está puesto». Todo con las esquinas redondas y la tinta suave en vez de negro.
+// La caja de ceras. Los bloques van en «blue», «red» y papel; «yellow» es siempre «esto está puesto».
+// Los nombres se quedan (todo el programa los usa), pero el color cambia con el tema que elijas.
 export const CERA = { soft: '#4a4553', red: '#F2958B', blue: '#93ADF4', yellow: '#FFDF85', ink: '#2B2733', paper: '#FFF8EA', white: '#FFFFFF', hover: '#FFF1C4' };
-// Rectángulo de esquinas redondas (r puede ser una lista, una por esquina).
-const box = (g, x, y, w, h, r) => {
-  g.beginPath();
-  if (g.roundRect) g.roundRect(x, y, w, h, r);
-  else g.rect(x, y, w, h);
+// Temas: cajas de ceras de colegio. Azul = tonos de mar; rojo = cálidos; verde = bosque; rosa = chuches.
+export const TEMAS = {
+  ceras: { name: 'Ceras', blue: '#7DB4F5', red: '#FF8C7A', yellow: '#FFD84D', paper: '#FFF6DF', ink: '#2B2733', soft: '#4a4553', hover: '#FFF0B8' },
+  mar: { name: 'Mar', blue: '#5EC8F0', red: '#8EA2FF', yellow: '#FFE45C', paper: '#E8F7FF', ink: '#173049', soft: '#2f4a63', hover: '#FFF6C2' },
+  fresa: { name: 'Fresa', blue: '#FFB25C', red: '#FF6F7D', yellow: '#FFE14D', paper: '#FFF0E4', ink: '#3A1E22', soft: '#5a3238', hover: '#FFF2B5' },
+  rana: { name: 'Rana', blue: '#7FD97A', red: '#FFBE5C', yellow: '#FFF06B', paper: '#EFFBE4', ink: '#1E3322', soft: '#34503a', hover: '#FFFAC2' },
+  chuche: { name: 'Chuche', blue: '#C4A2F7', red: '#FF95C6', yellow: '#FFE173', paper: '#FFF0F8', ink: '#36203F', soft: '#55395f', hover: '#FFF3C4' },
 };
+// Cambia los colores de CERA (el mismo objeto, así lo ve todo el mundo). Devuelve el mapa viejo → nuevo.
+export function setTema(id) {
+  const tm = TEMAS[id] || TEMAS.ceras, swap = {};
+  for (const k of ['blue', 'red', 'yellow', 'paper', 'ink', 'soft', 'hover']) {
+    if (CERA[k] !== tm[k]) swap[CERA[k].toLowerCase()] = tm[k];
+    CERA[k] = tm[k];
+  }
+  return swap;
+}
+
+// Azar con semilla: cada cosa tiembla siempre igual (si no, el panel bailaría al redibujarse).
+const rand = (a, b) => {
+  let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+// Rectángulo de esquinas redondas dibujado a mano: el borde tiembla un poco, como hecho con cera.
+const box = (g, x, y, w, h, r, seed = x * 7 + y * 13, amp = 1.8) => {
+  if (Array.isArray(r)) r = r[0];
+  r = Math.max(2, Math.min(r, w / 2, h / 2));
+  const pts = [];
+  const seg = (x0, y0, x1, y1, nx, ny) => {
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 24));
+    for (let i = 0; i < n; i++) pts.push([x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, nx, ny]);
+  };
+  const arc = (cx, cy, a0) => {
+    for (let i = 0; i < 3; i++) { const a = a0 + (i / 3) * (Math.PI / 2); pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, Math.cos(a), Math.sin(a)]); }
+  };
+  seg(x + r, y, x + w - r, y, 0, -1); arc(x + w - r, y + r, -Math.PI / 2);
+  seg(x + w, y + r, x + w, y + h - r, 1, 0); arc(x + w - r, y + h - r, 0);
+  seg(x + w - r, y + h, x + r, y + h, 0, 1); arc(x + r, y + h - r, Math.PI / 2);
+  seg(x, y + h - r, x, y + r, -1, 0); arc(x + r, y + r, Math.PI);
+  const n = pts.length, P = pts.map(([px, py, nx, ny], i) => { const d = (rand(seed, i) - 0.5) * 2 * amp; return [px + nx * d, py + ny * d]; });
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const m0 = mid(P[n - 1], P[0]);
+  g.beginPath();
+  g.moveTo(m0[0], m0[1]);
+  for (let i = 0; i < n; i++) { const m = mid(P[i], P[(i + 1) % n]); g.quadraticCurveTo(P[i][0], P[i][1], m[0], m[1]); }
+  g.closePath();
+};
+// El grano de la cera: trazos cortos y torcidos, claros y oscuros, que se ven sobre cualquier color.
+let grain = null;
+function grainPattern(g) {
+  if (grain) return grain;
+  const c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const q = c.getContext('2d');
+  q.lineCap = 'round';
+  for (let i = 0; i < 900; i++) {
+    const x = rand(i, 1) * 192, y = rand(i, 2) * 192, len = 4 + rand(i, 3) * 14, a = -1.05 + (rand(i, 4) - 0.5) * 0.5;
+    const light = rand(i, 5) < 0.62;
+    q.strokeStyle = light ? `rgba(255,255,255,${0.1 + rand(i, 6) * 0.22})` : `rgba(0,0,0,${0.03 + rand(i, 6) * 0.06})`;
+    q.lineWidth = 0.8 + rand(i, 7) * 1.8;
+    for (const dx of [0, 192, -192]) for (const dy of [0, 192, -192]) {
+      q.beginPath();
+      q.moveTo(x + dx, y + dy);
+      q.lineTo(x + dx + Math.cos(a) * len, y + dy + Math.sin(a) * len);
+      q.stroke();
+    }
+  }
+  grain = g.createPattern(c, 'repeat');
+  return grain;
+}
+// Relleno de cera: el color, y encima el grano, solo dentro de la forma que acabas de trazar.
+function crayonFill(g, color, seed = 0, strength = 1) {
+  g.fillStyle = color;
+  g.fill();
+  g.save();
+  g.clip();
+  g.globalAlpha = strength;
+  g.translate((seed * 37) % 192, (seed * 53) % 192);
+  g.fillStyle = grainPattern(g);
+  g.fillRect(-400, -400, 3000, 3000);
+  g.restore();
+}
+// Contorno de cera: una pasada firme y otra más fina, un pelín movida y a trozos.
+function crayonStroke(g, color, width = 3) {
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.stroke();
+  g.save();
+  g.translate(0.9, -0.7);
+  g.globalAlpha = 0.45;
+  g.lineWidth = width * 0.55;
+  g.setLineDash([9, 4, 3, 5]);
+  g.stroke();
+  g.restore();
+}
+// Letra de niño: cada letra un poco torcida y a su altura. El tailandés va recto (sus acentos van pegados).
+const THAI = /[\u0E00-\u0E7F]/;
+export function scribble(g, str, x, y, align = 'left', seed = 0) {
+  if (!str) return;
+  if (THAI.test(str)) { g.textAlign = align; g.fillText(str, x, y); return; }
+  const ch = [...str], ws = ch.map((c) => g.measureText(c).width);
+  const total = g.measureText(str).width, k = total / (ws.reduce((a, b) => a + b, 0) || 1);
+  let cx = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
+  g.textAlign = 'left';
+  ch.forEach((c, i) => {
+    const w = ws[i] * k;
+    if (c !== ' ') {
+      const a = (rand(seed, i * 3) - 0.5) * 0.16, dy = (rand(seed, i * 3 + 1) - 0.5) * 3.4;
+      g.save();
+      g.translate(cx + w / 2, y + dy);
+      g.rotate(a);
+      g.fillText(c, -ws[i] / 2, 0);
+      g.restore();
+    }
+    cx += w;
+  });
+}
+// Iconos dibujados (los SVG de iconos/), teñidos del color de la tinta. Al llegar, se redibuja el panel.
+const ICONS = {};
+export const iconListeners = new Set();
+function icon(name, color) {
+  let e = ICONS[name];
+  if (!e) {
+    e = ICONS[name] = { img: new Image(), tint: {} };
+    e.img.onload = () => { e.ok = true; iconListeners.forEach((f) => f()); };
+    e.img.src = new URL(`./iconos/${name}.svg`, import.meta.url).href;
+  }
+  if (!e.ok) return null;
+  if (!e.tint[color]) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 96;
+    const q = c.getContext('2d');
+    q.drawImage(e.img, 4, 4, 88, 88);
+    q.globalCompositeOperation = 'source-in';
+    q.fillStyle = color;
+    q.fillRect(0, 0, 96, 96);
+    e.tint[color] = c;
+  }
+  return e.tint[color];
+}
+const seedOf = (s) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
 
 export class CanvasPanel {
   constructor(w, h, build) {
@@ -78,127 +216,126 @@ export class CanvasPanel {
     const g = this.ctx;
     g.clearRect(0, 0, this.w, this.h);
     g.textBaseline = 'middle';
-    // Los bloques van sobre un fondo negro que solo llega hasta donde acaban: esa es la línea gruesa.
+    // Los bloques van sobre un fondo de tinta que solo llega hasta donde acaban: esa es la línea gruesa.
     const blocks = this.widgets.filter((w) => w.type === 'block');
     const bottom = blocks.reduce((b, w) => Math.max(b, w.y + w.h), 0);
     const right = blocks.reduce((b, w) => Math.max(b, w.x + w.w), 0); // el panel sencillo solo usa la mitad
-    g.fillStyle = CERA.ink;
-    box(g, 0, 0, Math.min(this.w, right + 8), bottom + 8, 34);
-    g.fill();
+    box(g, 2, 2, Math.min(this.w, right + 8) - 4, bottom + 4, 34, 1, 2.4);
+    crayonFill(g, CERA.ink, 1, 0.6);
     // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
     const sizes = {};
     this.widgets.forEach((w) => {
       if (w.type !== 'button' || !w.group) return;
-      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, kanit, w.plain ? t(w.label) : t(w.label).toUpperCase(), w.size || 26, w.w - 12 - (w.dot ? 50 : 0)));
+      const ix = w.icon && !(w.h > 80 && w.w < w.h * 2.6) ? Math.min(w.h * 0.62, w.h >= 80 ? 64 : 40) + 8 : 0;
+      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, btnFont, w.plain ? t(w.label) : t(w.label).toUpperCase(), w.size || 26, w.w - 16 - (w.dot ? 50 : 0) - ix));
     });
     let text = CERA.ink, onInk = false;
     this.widgets.forEach((w, i) => {
-      const hov = i === this.hover;
+      const hov = i === this.hover, seed = Math.round(w.x) * 7 + Math.round(w.y) * 13;
       if (w.type === 'block') {
-        g.fillStyle = w.color;
-        box(g, w.x, w.y, w.w, w.h, 26);
-        g.fill();
-        text = w.color === CERA.ink ? CERA.white : CERA.ink;
+        box(g, w.x, w.y, w.w, w.h, 26, seed, 2.2);
+        crayonFill(g, w.color, seed, w.color === CERA.ink ? 0.7 : 1);
+        text = w.color === CERA.ink ? CERA.paper : CERA.ink;
         onInk = w.color === CERA.ink;
       } else if (w.type === 'label') {
-        const font = w.head ? kanitHead : mali;
+        const font = w.head ? headFont : mali;
         const str = t(w.text);
         g.fillStyle = text;
-        g.textAlign = w.align || 'left';
         const size = w.size || 26;
         if (w.wrap) {
           const lines = wrapLines(g, font, str, size, w.wrap);
           g.font = font(lines.size);
-          lines.forEach((l, n) => g.fillText(l, w.x, w.y + n * lines.size * 1.22));
+          lines.forEach((l, n) => scribble(g, l, w.x, w.y + n * lines.size * 1.22, w.align || 'left', seed + n));
         } else {
           g.font = font(w.max ? fitSize(g, font, str, size, w.max) : size);
-          g.fillText(str, w.x, w.y);
+          scribble(g, str, w.x, w.y, w.align || 'left', seed);
         }
       } else if (w.type === 'button') {
         const on = w.active?.();
         const str = w.plain ? t(w.label) : t(w.label).toUpperCase();
-        // Sin apretar lleva una sombra corta; apretado se hunde sobre ella y se pone amarillo.
-        const d = on ? 3 : 0, rad = Math.min(18, w.h / 2);
-        if (!on && !onInk) { g.fillStyle = CERA.ink; box(g, w.x + 1, w.y + 4, w.w, w.h, rad); g.fill(); }
-        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : (w.fill || CERA.white);
-        box(g, w.x + 1.5, w.y + d + 1.5, w.w - 3, w.h - 3, rad);
-        g.fill();
-        g.lineWidth = 3;
-        g.strokeStyle = onInk && on ? CERA.white : CERA.ink;
-        g.stroke();
+        // Sin apretar lleva una sombra de cera; apretado se hunde sobre ella y se pone del color de «puesto».
+        const d = on ? 3 : 0, rad = Math.min(20, w.h / 2);
+        if (!on && !onInk) { box(g, w.x + 1, w.y + 5, w.w, w.h, rad, seed + 5); g.fillStyle = CERA.ink; g.fill(); }
+        box(g, w.x + 1.5, w.y + d + 1.5, w.w - 3, w.h - 3, rad, seed);
+        crayonFill(g, on ? CERA.yellow : hov ? CERA.hover : (w.fill || CERA.white), seed, 0.9);
+        crayonStroke(g, onInk && on ? CERA.white : CERA.ink, 3);
         if (w.dot) {
-          g.fillStyle = w.dot;
-          g.beginPath();
-          g.arc(w.x + 28, w.y + d + w.h / 2, 12, 0, Math.PI * 2);
-          g.fill();
-          g.lineWidth = 3;
-          g.stroke();
+          box(g, w.x + 16, w.y + d + w.h / 2 - 12, 24, 24, 12, seed + 9, 1.2);
+          crayonFill(g, w.dot, seed + 9);
+          crayonStroke(g, CERA.ink, 2.5);
+        }
+        // Icono a la izquierda (o arriba, si el botón es alto y estrecho), un poco torcido.
+        let ix = 0;
+        const im = w.icon && icon(w.icon, CERA.ink);
+        if (im) {
+          const tall = !w.dot && w.h > 80 && w.w < w.h * 2.6;
+          const s = tall ? Math.min(w.h * 0.48, w.w * 0.5) : Math.min(w.h * 0.62, w.h >= 80 ? 64 : 40);
+          g.save();
+          g.translate(tall ? w.x + w.w / 2 : w.x + 12 + s / 2, tall ? w.y + d + 10 + s / 2 : w.y + d + w.h / 2);
+          g.rotate((rand(seed, 99) - 0.5) * 0.25);
+          g.drawImage(im, -s / 2, -s / 2, s, s);
+          g.restore();
+          if (tall) w._tall = s; else ix = s + 8;
         }
         g.fillStyle = CERA.soft;
-        const room = w.w - 12 - (w.dot ? 50 : 0);
-        g.font = kanit(w.group ? sizes[w.group] : fitSize(g, kanit, str, w.size || 26, room));
-        g.textAlign = w.dot ? 'left' : 'center';
-        g.fillText(str, w.dot ? w.x + 50 : w.x + w.w / 2, w.y + d + w.h / 2 + 1);
+        const room = w.w - 16 - (w.dot ? 50 : 0) - ix;
+        g.font = btnFont(w.group ? sizes[w.group] : fitSize(g, btnFont, str, w.size || 26, room));
+        const ty = w._tall ? w.y + d + 18 + w._tall + (w.h - w._tall - 18) / 2 - 4 : w.y + d + w.h / 2 + 2;
+        scribble(g, str, w.dot ? w.x + 50 : w.x + ix + (w.w - ix) / 2, ty, w.dot ? 'left' : 'center', seedOf(str));
+        w._tall = 0;
       } else if (w.type === 'tab') {
         // Pestaña: la puesta lleva el color de su bloque y se une a él; las otras, blancas con su color al lado.
         const on = w.active?.();
-        g.fillStyle = on ? w.color : hov ? CERA.hover : CERA.white;
-        if (on) box(g, w.x, w.y, w.w, w.h + 26, [22, 22, 0, 0]);
-        else box(g, w.x, w.y + 6, w.w, w.h - 10, 18);
-        g.fill();
-        if (!on) { g.fillStyle = w.color; g.beginPath(); g.arc(w.x + 26, w.y + w.h / 2 + 1, 11, 0, Math.PI * 2); g.fill(); }
-        g.fillStyle = on && w.color === CERA.ink ? CERA.white : CERA.ink;
+        if (on) { g.beginPath(); g.roundRect ? g.roundRect(w.x, w.y, w.w, w.h + 26, [22, 22, 0, 0]) : g.rect(w.x, w.y, w.w, w.h + 26); }
+        else box(g, w.x, w.y + 6, w.w, w.h - 10, 18, seed);
+        crayonFill(g, on ? w.color : hov ? CERA.hover : CERA.white, seed, on && w.color === CERA.ink ? 0.7 : 1);
+        if (!on) { box(g, w.x + 15, w.y + w.h / 2 - 10, 22, 22, 11, seed + 3, 1.2); crayonFill(g, w.color, seed + 3); }
+        g.fillStyle = on && w.color === CERA.ink ? CERA.paper : CERA.ink;
         const room = w.w - (on ? 24 : 64);
-        g.font = kanitHead(fitSize(g, kanitHead, t(w.label), 28, room));
-        g.textAlign = on ? 'center' : 'left';
-        g.fillText(t(w.label), on ? w.x + w.w / 2 : w.x + 48, w.y + w.h / 2 + 2);
+        g.font = headFont(fitSize(g, headFont, t(w.label), 28, room));
+        scribble(g, t(w.label), on ? w.x + w.w / 2 : w.x + 48, w.y + w.h / 2 + 2, on ? 'center' : 'left', seedOf(w.label));
       } else if (w.type === 'thumb') {
         const on = w.active?.();
-        g.fillStyle = on ? CERA.yellow : hov ? CERA.hover : CERA.white;
-        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, 14);
-        g.fill();
-        g.lineWidth = 3;
-        g.strokeStyle = CERA.ink;
-        g.stroke();
+        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, 14, seed);
+        crayonFill(g, on ? CERA.yellow : hov ? CERA.hover : CERA.white, seed, 0.8);
+        crayonStroke(g, CERA.ink, 3);
         if (w.img) g.drawImage(w.img, w.x + 8, w.y + 8, w.w - 16, w.h - 16);
       } else if (w.type === 'swatch') {
+        // Pegotes de cera redondos, cada uno un poco distinto.
         const on = w.active?.();
         const cx = w.x + w.w / 2, cy = w.y + w.h / 2, r = Math.min(w.w, w.h) / 2;
-        const disc = (rad, color) => { g.fillStyle = color; g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.fill(); };
-        disc(r, CERA.ink);
-        if (on) { disc(r - 5, CERA.yellow); disc(r - 13, CERA.ink); disc(r - 17, w.color); }
-        else disc(r - (hov ? 8 : 5), w.color);
+        const blob = (rad, color, s, amp = 1.6) => { box(g, cx - rad, cy - rad, rad * 2, rad * 2, rad, s, amp); crayonFill(g, color, s, 0.85); };
+        blob(r, CERA.ink, seed);
+        if (on) { blob(r - 5, CERA.yellow, seed + 1); blob(r - 13, CERA.ink, seed + 2, 1); blob(r - 17, w.color, seed + 3, 1); }
+        else blob(r - (hov ? 8 : 5), w.color, seed + 1);
         // Círculo con un +: abre la rueda de color.
         if (w.plus) {
-          g.fillStyle = CERA.ink;
-          g.fillRect(cx - r * 0.5, cy - 3, r, 6);
-          g.fillRect(cx - 3, cy - r * 0.5, 6, r);
+          g.strokeStyle = CERA.ink;
+          g.lineCap = 'round';
+          g.lineWidth = 6;
+          g.beginPath();
+          g.moveTo(cx - r * 0.48, cy + 1); g.lineTo(cx + r * 0.5, cy - 1);
+          g.moveTo(cx - 1, cy - r * 0.48); g.lineTo(cx + 1, cy + r * 0.5);
+          g.stroke();
         }
       } else if (w.type === 'slider') {
         const v = w.get();
         g.fillStyle = text;
         g.font = mali(25);
-        g.textAlign = 'left';
-        g.fillText(t(w.label), w.x, w.y - 20);
-        g.textAlign = 'right';
-        g.fillText(t(w.text?.() ?? ''), w.x + w.w, w.y - 20);
+        scribble(g, t(w.label), w.x, w.y - 20, 'left', seed);
+        scribble(g, t(w.text?.() ?? ''), w.x + w.w, w.y - 20, 'right', seed + 1);
         const inner = w.w - 26;
-        // Una píldora: lo recorrido en tinta (amarillo sobre tinta) y un pomo redondo.
-        g.fillStyle = CERA.white;
-        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2);
-        g.fill();
-        g.fillStyle = onInk ? CERA.yellow : CERA.ink;
-        box(g, w.x + 1.5, w.y + 1.5, 26 + inner * v - 3, w.h - 3, w.h / 2);
-        g.fill();
-        g.lineWidth = 3;
-        g.strokeStyle = CERA.ink;
-        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2);
-        g.stroke();
-        g.fillStyle = hov || this.drag === w ? CERA.hover : CERA.yellow;
-        g.beginPath();
-        g.arc(w.x + 13 + inner * v, w.y + w.h / 2, w.h / 2 + 7, 0, Math.PI * 2);
-        g.fill();
-        g.stroke();
+        // Una píldora: lo recorrido en tinta (en «puesto» sobre tinta) y un pomo redondo.
+        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2, seed);
+        crayonFill(g, CERA.white, seed, 0.7);
+        box(g, w.x + 1.5, w.y + 1.5, 26 + inner * v - 3, w.h - 3, w.h / 2, seed + 1);
+        crayonFill(g, onInk ? CERA.yellow : CERA.ink, seed + 1, 0.8);
+        box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, w.h / 2, seed);
+        crayonStroke(g, CERA.ink, 3);
+        const kr = w.h / 2 + 7, kx = w.x + 13 + inner * v, ky = w.y + w.h / 2;
+        box(g, kx - kr, ky - kr, kr * 2, kr * 2, kr, seed + 2, 1.5);
+        crayonFill(g, hov || this.drag === w ? CERA.hover : CERA.yellow, seed + 2);
+        crayonStroke(g, CERA.ink, 3);
       }
     });
   }
@@ -206,8 +343,9 @@ export class CanvasPanel {
 
 const FALLBACK = '"Noto Sans Thai", system-ui, sans-serif';
 export const kanit = (s) => `500 ${s}px Kanit, ${FALLBACK}`;
-const kanitHead = (s) => `600 ${s}px Kanit, ${FALLBACK}`;
 export const mali = (s) => `700 ${s}px Mali, ${FALLBACK}`;
+// Botones y títulos, también a mano: Mali, la letra redonda de cuaderno.
+const btnFont = mali, headFont = mali;
 
 // La letra más grande (hasta size) con la que el texto cabe en room.
 function fitSize(g, font, str, size, room) {
