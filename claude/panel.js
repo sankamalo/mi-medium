@@ -117,6 +117,8 @@ const THAI = /[\u0E00-\u0E7F]/;
 export function scribble(g, str, x, y, align = 'left', seed = 0) {
   if (!str) return;
   if (THAI.test(str)) { g.textAlign = align; g.fillText(str, x, y); return; }
+  // Cuanto más pequeña la letra, menos tiembla: lo pequeño tiene que leerse bien.
+  const fs = parseFloat(g.font.split(' ')[1]) || 24, amp = Math.max(0.2, Math.min(1, (fs - 16) / 18));
   const ch = [...str], ws = ch.map((c) => g.measureText(c).width);
   const total = g.measureText(str).width, k = total / (ws.reduce((a, b) => a + b, 0) || 1);
   let cx = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
@@ -124,7 +126,7 @@ export function scribble(g, str, x, y, align = 'left', seed = 0) {
   ch.forEach((c, i) => {
     const w = ws[i] * k;
     if (c !== ' ') {
-      const a = (rand(seed, i * 3) - 0.5) * 0.16, dy = (rand(seed, i * 3 + 1) - 0.5) * 3.4;
+      const a = (rand(seed, i * 3) - 0.5) * 0.16 * amp, dy = (rand(seed, i * 3 + 1) - 0.5) * 3.4 * amp;
       g.save();
       g.translate(cx + w / 2, y + dy);
       g.rotate(a);
@@ -160,13 +162,18 @@ function icon(name, color) {
 const seedOf = (s) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
 
 export class CanvasPanel {
-  constructor(w, h, build) {
+  // scale: el lienzo tiene más píxeles que la maqueta (letras más nítidas en las gafas); todo se mide en maqueta.
+  // pad: margen alrededor (en maqueta) para el borde de la paleta. thumb: 'left' | 'right', el hueco del pulgar.
+  constructor(w, h, build, scale = 1, pad = 0) {
     this.w = w;
     this.h = h;
+    this.scale = scale;
+    this.pad = pad;
+    this.thumb = 'left';
     this.build = build;
     this.canvas = document.createElement('canvas');
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.canvas.width = Math.round((w + 2 * pad) * scale);
+    this.canvas.height = Math.round((h + 2 * pad) * scale);
     this.ctx = this.canvas.getContext('2d');
     this.widgets = [];
     this.hover = -1;
@@ -214,14 +221,30 @@ export class CanvasPanel {
   draw() {
     this.widgets = this.build();
     const g = this.ctx;
-    g.clearRect(0, 0, this.w, this.h);
+    const P = this.pad;
+    g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    g.clearRect(0, 0, this.w + 2 * P, this.h + 2 * P);
+    g.translate(P, P);
     g.textBaseline = 'middle';
     // Los bloques van sobre un fondo de tinta que solo llega hasta donde acaban: esa es la línea gruesa.
     const blocks = this.widgets.filter((w) => w.type === 'block');
     const bottom = blocks.reduce((b, w) => Math.max(b, w.y + w.h), 0);
     const right = blocks.reduce((b, w) => Math.max(b, w.x + w.w), 0); // el panel sencillo solo usa la mitad
-    box(g, 2, 2, Math.min(this.w, right + 8) - 4, bottom + 4, 34, 1, 2.4);
-    crayonFill(g, CERA.ink, 1, 0.6);
+    if (P) {
+      // La paleta de pintor: esquinas muy redondas y un hueco para el pulgar en el lado de la mano.
+      const pw = Math.min(this.w, right + 8) + 2 * P - 4, ph = bottom + 8 + 2 * P - 4;
+      box(g, -P + 2, -P + 2, pw, ph, 120, 1, 3);
+      crayonFill(g, CERA.ink, 1, 0.6);
+      const hx = this.thumb === 'right' ? pw - P + 2 : -P + 2, hy = -P + ph * 0.62;
+      g.save();
+      g.globalCompositeOperation = 'destination-out';
+      box(g, hx - 30, hy - 40, 60, 80, 30, 77, 2);
+      g.fill();
+      g.restore();
+    } else {
+      box(g, 2, 2, Math.min(this.w, right + 8) - 4, bottom + 4, 34, 1, 2.4);
+      crayonFill(g, CERA.ink, 1, 0.6);
+    }
     // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
     const sizes = {};
     this.widgets.forEach((w) => {
@@ -241,7 +264,7 @@ export class CanvasPanel {
         const font = w.head ? headFont : mali;
         const str = t(w.text);
         g.fillStyle = text;
-        const size = w.size || 26;
+        const size = Math.max(20, w.size || 26); // nada por debajo de 20: en las gafas no se lee
         if (w.wrap) {
           const lines = wrapLines(g, font, str, size, w.wrap);
           g.font = font(lines.size);
@@ -277,7 +300,7 @@ export class CanvasPanel {
           g.restore();
           if (tall) w._tall = s; else ix = s + 8;
         }
-        g.fillStyle = CERA.soft;
+        g.fillStyle = CERA.ink; // tinta llena: más contraste
         const room = w.w - 16 - (w.dot ? 50 : 0) - ix;
         g.font = btnFont(w.group ? sizes[w.group] : fitSize(g, btnFont, str, w.size || 26, room));
         const ty = w._tall ? w.y + d + 18 + w._tall + (w.h - w._tall - 18) / 2 - 4 : w.y + d + w.h / 2 + 2;
@@ -351,14 +374,14 @@ const btnFont = mali, headFont = mali;
 function fitSize(g, font, str, size, room) {
   g.font = font(size);
   const w = g.measureText(str).width;
-  return w <= room ? size : Math.max(12, Math.floor((size * room) / w));
+  return w <= room ? size : Math.max(17, Math.floor((size * room) / w));
 }
 
 // Corta en líneas por los espacios. El tailandés apenas lleva espacios: si una palabra no cabe, encoge.
 export function wrapLines(g, font, str, size, room) {
   const words = str.split(' ');
   const widest = words.reduce((b, x) => Math.max(b, (g.font = font(size), g.measureText(x).width)), 0);
-  const fit = widest > room ? Math.max(12, Math.floor((size * room) / widest)) : size;
+  const fit = widest > room ? Math.max(17, Math.floor((size * room) / widest)) : size;
   g.font = font(fit);
   const lines = [];
   let cur = '';

@@ -2049,6 +2049,11 @@ function choose(id) {
     case 'stroke:free': state.line = false; break;
     case 'stroke:line': state.line = true; break;
     case 'wire':
+      // Las líneas ocupan casi tanto como la pieza: con obras enormes las gafas se quedan sin memoria.
+      if (!state.wire && layers.reduce((a, L) => a + L.chunks.reduce((b, ch) => b + (ch ? ch.quads.length / 4 : 0), 0), 0) > 600000) {
+        toast('Demasiados quads para ver la malla sin que se cuelgue: haz Remesh o baja la resolución');
+        break;
+      }
       state.wire = !state.wire;
       layers.forEach((L) => L.setWire(state.wire));
       break;
@@ -2827,6 +2832,17 @@ async function exportModel() {
     const stamp = exportName() + '_' + String(Date.now()%1000).padStart(3,'0');
     lastTicket = stamp;
     const ticket = {id:o.id, name:o.name, date:o.date, stamp};
+    // Lo directo primero (como el «VR2» que funciona con PlastilinaDirecto): si el Mac contesta, el GLB va
+    // ya, sin pasar por la cola; Blender lo recoge de exports/ultimo.glb. Si algo falla, a la cola.
+    if (await checkServer()) {
+      try {
+        transferStatus('Enviando GLB a Blender…');
+        await postObra(o, 'glb', o.date || Date.now(), glb, stamp);
+        transferStatus('Blender recibió el GLB · ' + o.name);
+        try { await postObra(o, 'obj', o.date || Date.now(), new Blob([toOBJ(objects)]), stamp); } catch (err) { console.warn(err); }
+        return;
+      } catch (err) { console.warn('Envío directo falló, a la cola', err); }
+    }
     const key = 'envio:' + stamp + ':';
     await idbSet(key+'glb', {...ticket,kind:'glb',data:glb});
     let objError = false;
@@ -4747,25 +4763,30 @@ function mergeBarPaint(p, dt) {
 const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANEL_W = 0.44, PANEL_H = PANEL_W * (CH / CW);
 let delLayerUntil = 0, obraNuevaUntil = 0;
 let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta encima de ellas
-const panel = new CanvasPanel(CW, CH, buildPanel);
+// PANEL_PAD: el borde de la paleta, por fuera de los bloques (en píxeles de maqueta).
+const PANEL_PAD = 46, PAD_W = PANEL_W * (PANEL_PAD / CW), PAD_H = PANEL_H * (PANEL_PAD / CH);
+const panel = new CanvasPanel(CW, CH, buildPanel, 1.4, PANEL_PAD);
 iconListeners.add(() => drawPanel());
 panel.onFeel = (kind, w, v) => {
   if (kind === 'hover') return sfx.play('tick', { vol: 0.8, semi: PENTATONIC[Math.abs(Math.round(w.x + w.y)) % 5], pan: -0.2 });
-  if (kind === 'step') return sfx.play('dial', { semi: v * 12 - 4, pan: -0.2 });
+  // Deslizador: un tic suave que sube de tono con el valor, siempre el mismo (no a lo loco).
+  if (kind === 'step') return sfx.play('dial', { semi: Math.round(v * 12) - 6, pan: -0.2, tuned: true, vol: 0.8 });
   if (w.type === 'slider') return; // ya suenan sus muescas
   sfx.play(w.type === 'swatch' ? 'plip' : w.type === 'tab' ? 'thock' : 'clic', { pan: -0.2 });
   xr.gpR?.hapticActuators?.[0]?.pulse?.(w.type === 'button' ? 0.45 : 0.25, 18);
 };
 const panelTex = new THREE.CanvasTexture(panel.canvas);
 panelTex.colorSpace = THREE.SRGBColorSpace;
+panelTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); // nítido aunque lo mires de lado
 const panel3d = new THREE.Mesh(
-  new THREE.PlaneGeometry(PANEL_W, PANEL_H),
+  new THREE.PlaneGeometry(PANEL_W + 2 * PAD_W, PANEL_H + 2 * PAD_H),
   new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }),
 );
 // En la mano: tumbado como una tablilla, justo después de la punta del mando y un poco hacia tu centro.
 function panelToHand(left) {
   left.add(panel3d);
   panel3d.position.set(zurdo ? -0.08 : 0.08, 0.1, -0.17);
+  panel.thumb = zurdo ? 'right' : 'left';
   panel3d.rotation.set(-0.9, 0, 0);
   panel3d.scale.setScalar(1);
 }
@@ -4775,7 +4796,8 @@ const panelGrips = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([x, y]) => {
   const g = new THREE.Mesh(new THREE.CircleGeometry(0.005, 16), new THREE.MeshBasicMaterial({ color: CERA.yellow, toneMapped: false }));
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.005, 0.007, 16), new THREE.MeshBasicMaterial({ color: CERA.ink, toneMapped: false }));
   g.add(ring);
-  g.position.set((x * PANEL_W) / 2 + x * 0.008, (y * PANEL_H) / 2 + y * 0.008, 0.002);
+  // Pegotes de pintura sobre el borde de la paleta, dentro de su curva.
+  g.position.set((x * PANEL_W) / 2 + x * (PAD_W - 0.015), (y * PANEL_H) / 2 + y * (PAD_H - 0.015), 0.002);
   panel3d.add(g);
   return g;
 });
@@ -4847,7 +4869,8 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 
 // Bloque de color: agrupa lo que va junto. Azul: el pincel. Papel: color y capas. Rojo: la obra. Negro: lo técnico.
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
-const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color y capas', CERA.paper], ['obra', 'Obra', CERA.red]]];
+// El color va por nombre: así cambia con el tema.
+const PANEL_TABS = [[['brush', 'Pincel', 'blue'], ['shapes', 'Crear', 'red'], ['tech', 'Técnico', 'ink']], [['color', 'Colores', 'paper'], ['obra', 'Obra', 'red']]];
 const panelTab = ['brush', 'color'];
 const PANEL_PAGES = { tema: buildTemaPage, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
@@ -4877,9 +4900,9 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 176 + 208 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 140 + 150 + 130 + 24 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
-      type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color,
+      type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color: CERA[color],
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
       onClick: () => {
         panelTab[pane] = id;
@@ -4891,8 +4914,11 @@ function buildPanel() {
       },
     }));
   });
-  W.push({ type: 'button', x: CW - 8 - 168, y: 12, w: 168, h: TAB_H - 20, size: 24, label: xr.panelPinned ? 'A la mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
-  W.push({ type: 'button', x: CW - 8 - 168 - 8 - 200, y: 12, w: 200, h: TAB_H - 20, size: 24, fill: CERA.yellow, label: '− Sencillo', onClick: () => setSencillo(true) });
+  // Arriba a la derecha, tres botones con dibujo: foto, menú sencillo y fijar el panel.
+  const bh = TAB_H - 16, bx = CW - 8;
+  W.push({ type: 'button', x: bx - 140, y: 10, w: 140, h: bh, size: 22, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
+  W.push({ type: 'button', x: bx - 140 - 8 - 150, y: 10, w: 150, h: bh, size: 22, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
+  W.push({ type: 'button', x: bx - 140 - 8 - 150 - 8 - 130, y: 10, w: 130, h: bh, size: 22, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
   return W;
 }
 // El panel sencillo: solo la mitad izquierda del panel (la otra queda transparente y no se puede tocar).
@@ -4941,8 +4967,7 @@ function buildSencillo() {
     else { obraNuevaUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
     drawPanel();
   } });
-  W.push({ type: 'label', x: M + 232, y: CH - 62, size: 17, max: IW - 230 - 244, text: 'X / Y: menú' });
-  W.push({ type: 'label', x: M + 232, y: CH - 38, size: 17, max: IW - 230 - 244, text: 'X/Y + gatillo: borrar' });
+  W.push({ type: 'button', x: M + 232, y: CH - 84, w: IW - 232 - 222, h: 60, size: 24, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
   W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, plain: true, label: 'Todo el menú', icon: 'add', onClick: () => setSencillo(false) });
   return W;
 }
@@ -4966,9 +4991,9 @@ function placeSencillo() {
   const off = sencillo ? -PANEL_W / 4 : 0, half = sencillo ? PANEL_W / 4 : PANEL_W / 2;
   panelGrips.forEach((g, i) => {
     const x = i % 2 ? 1 : -1;
-    g.position.x = off + x * half + x * 0.008;
+    g.position.x = off + x * half + x * (PAD_W - 0.015);
   });
-  wheelPanel.position.x = off + half + WHEEL_SIZE / 2 + 0.012;
+  wheelPanel.position.x = off + half + PAD_W + WHEEL_SIZE / 2 + 0.008;
   fotoBtn.position.x = off;
 }
 // ---------- Lo que más usas ----------
@@ -5077,6 +5102,14 @@ function buildBrushTab() {
   W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
   // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
+  // Calidad del pincel (resolución de la capa), siempre a la vista: − grande, el número, + grande.
+  if (!state.lathe && !tut?.active) {
+    W.push({ type: 'label', x: M, y: 552, size: 24, text: 'Calidad del pincel' });
+    W.push({ type: 'button', x: M, y: 574, w: 170, h: 96, size: 56, plain: true, label: '−', onClick: () => choose('resDown') });
+    W.push({ type: 'button', x: PW - M - 170, y: 574, w: 170, h: 96, size: 56, plain: true, label: '+', onClick: () => choose('resUp') });
+    W.push({ type: 'label', x: PW / 2, y: 610, size: 46, head: true, align: 'center', text: active.grid.res + '³' });
+    W.push({ type: 'label', x: PW / 2, y: 652, size: 21, align: 'center', text: active.grid.res >= 512 ? 'mucho detalle (más lento)' : active.grid.res >= 256 ? 'detalle' : 'rápido' });
+  }
   if (state.lathe) {
     W.push({ type: 'slider', x: M, y: 590, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
   } else if (tut?.active) {
@@ -5250,7 +5283,7 @@ function buildTechTab() {
     type: 'button', x: M + i * (lw + 8), y: 586, w: lw, h: 56, label: name, plain: true, size: 30,
     active: () => getLang() === l, onClick: () => changeLang(l),
   }));
-  W.push({ type: 'label', x: M, y: 668, size: 18, max: IW, text: 'Gatillo derecho = pulsar · clic stick izq. = cerrar · esquinas amarillas = mover el panel' });
+  W.push({ type: 'label', x: M, y: 664, size: 22, max: IW, text: 'Gatillo derecho = pulsar · stick izq. = cerrar' });
   return W;
 }
 // Temas: la caja de ceras del menú. Cada uno pinta panel, flor y pantalla con sus tonos.
@@ -5945,7 +5978,7 @@ function xrFrame(dt) {
     if (hit) {
       ray.visible = true;
       ray.scale.z = hit.distance;
-      if (panel.pointer(hit.uv.x * CW, (1 - hit.uv.y) * CH, trigDown)) drawPanel();
+      if (panel.pointer(hit.uv.x * (CW + 2 * PANEL_PAD) - PANEL_PAD, (1 - hit.uv.y) * (CH + 2 * PANEL_PAD) - PANEL_PAD, trigDown)) drawPanel();
       // Apuntando a la columna de las capas, el stick derecho sube y baja por la lista.
       xr.layerFlick = Math.max(0, (xr.layerFlick || 0) - dt);
       if (hit.uv.x > 0.5 && panelTab[1] === 'color' && panelPage === 'main' && Math.abs(ay) > 0.5 && !xr.layerFlick) {
@@ -6382,12 +6415,14 @@ const fotoUI = { yaw: null, hover: false, prev: false, until: 0, ray: new THREE.
 const fotoV = new THREE.Vector3(), fotoE = new THREE.Euler(0, 0, 0, 'YXZ');
 // El botón va pegado debajo del panel de la izquierda: solo se ve cuando el panel está abierto.
 fotoBtn.position.set(0, -PANEL_H / 2 - 0.012 - FOTO_BTN_W * 224 / 1024 / 2, 0.002);
-if (!SPECTATOR) panel3d.add(fotoBtn);
-fotoBtn.visible = true;
+// Ahora la foto va dentro del panel (pestañas y menú sencillo): el botón suelto ya no se pone.
+const FOTO_EN_PANEL = true;
+if (!SPECTATOR && !FOTO_EN_PANEL) panel3d.add(fotoBtn);
+fotoBtn.visible = !FOTO_EN_PANEL;
 placeSencillo();
 // Devuelve true si el mando derecho está apuntando al botón (entonces el gatillo no esculpe).
 function fotoBtnFrame(right, trigDown) {
-  if (xr.stroking || !panel3d.visible || !right) return false;
+  if (FOTO_EN_PANEL || xr.stroking || !panel3d.visible || !right) return false;
   const aim = right.userData.aim || right;
   fotoUI.ray.ray.origin.setFromMatrixPosition(aim.matrixWorld);
   fotoUI.ray.ray.direction.set(0, 0, -1).transformDirection(aim.matrixWorld);
@@ -6731,7 +6766,7 @@ function poseSpecHand(h, list) {
 const specPanelCanvas = document.createElement('canvas');
 const specPanelTex = new THREE.CanvasTexture(specPanelCanvas);
 specPanelTex.colorSpace = THREE.SRGBColorSpace;
-const specPanel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H),
+const specPanel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W + 2 * PAD_W, PANEL_H + 2 * PAD_H),
   new THREE.MeshBasicMaterial({ map: specPanelTex, transparent: true, toneMapped: false }));
 specPanel.visible = false;
 avatar.add(specPanel);

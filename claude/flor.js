@@ -3,6 +3,7 @@
 // Touch Plus de Quest. Los dedos se mueven con los sensores de contacto del mando.
 import * as THREE from 'three';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { crayonize } from './cera3d.js';
 
 const INK = 0x2b2733;
 const COLORS = {
@@ -17,7 +18,7 @@ const Y = new THREE.Vector3(0, 1, 0);
 const mats = new Map();
 function clay(hex) {
   // Algo de luz propia: los primarios tienen que seguir siendo primarios en una habitación oscura.
-  if (!mats.has(hex)) mats.set(hex, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.78, emissive: hex, emissiveIntensity: 0.22 }));
+  if (!mats.has(hex)) mats.set(hex, crayonize(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.78, emissive: hex, emissiveIntensity: 0.22 })));
   return mats.get(hex);
 }
 function outlineMat(width, hex = INK) {
@@ -28,7 +29,7 @@ function outlineMat(width, hex = INK) {
     fragmentShader: 'uniform vec3 c; void main(){ gl_FragColor = vec4(c, 1.0); }',
   });
 }
-const OUTLINE = outlineMat(0.0017);
+const OUTLINE = outlineMat(0.0024); // contorno de cera, más gordo
 // Para piezas con aristas: empuja desde el centro para que el contorno no se abra en las esquinas.
 const OUTLINE_HARD = new THREE.ShaderMaterial({
   uniforms: { w: { value: 0.0017 }, c: { value: new THREE.Color(INK) } },

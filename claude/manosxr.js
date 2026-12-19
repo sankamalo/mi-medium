@@ -11,6 +11,7 @@
 // main.js usa el «proxy» de cada mano igual que usaba el mando: su punta (TIP) cae en el
 // punto del pellizco y gira con la muñeca.
 import * as THREE from 'three';
+import { crayonize } from './cera3d.js';
 
 const FINGERS = ['thumb', 'index-finger', 'middle-finger', 'ring-finger', 'pinky-finger'];
 const CHAINS = FINGERS.map((f) => f === 'thumb'
@@ -23,11 +24,11 @@ const RIVALS = { index: ['middle', 'ring', 'pinky'], middle: ['index', 'ring', '
 const UP = new THREE.Vector3(0, 1, 0);
 const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3(), q = new THREE.Quaternion();
 
-const CLAY = new THREE.MeshStandardMaterial({ color: 0xe8b796, roughness: 0.85, metalness: 0 });
+const CLAY = crayonize(new THREE.MeshStandardMaterial({ color: 0xe8b796, roughness: 0.85, metalness: 0 }));
 // Cada dedo, un color de la flor: así los gestos se explican por colores («junta verde y rojo»).
 export const FINGER_COLORS = { thumb: 0x9ad8ae, 'index-finger': 0xf2958b, 'middle-finger': 0x93adf4, 'ring-finger': 0xffdf85, 'pinky-finger': 0xf7b3d2 };
 const FINGER_MAT = {};
-for (const f in FINGER_COLORS) FINGER_MAT[f] = new THREE.MeshStandardMaterial({ color: FINGER_COLORS[f], roughness: 0.78, emissive: FINGER_COLORS[f], emissiveIntensity: 0.3 });
+for (const f in FINGER_COLORS) FINGER_MAT[f] = crayonize(new THREE.MeshStandardMaterial({ color: FINGER_COLORS[f], roughness: 0.78, emissive: FINGER_COLORS[f], emissiveIntensity: 0.3 }));
 // Las puntas de los dedos se pintan siempre por delante de la escultura: nunca pierdes de vista con qué tocas.
 const TOP_MAT = {};
 for (const f in FINGER_COLORS) { TOP_MAT[f] = FINGER_MAT[f].clone(); TOP_MAT[f].depthTest = false; }
@@ -40,6 +41,15 @@ export const handGlow = { left: null, right: null };
 // Modo zurdo: la mano derecha hace de «izquierda» (menús) y la izquierda dibuja. Lo pone main.js.
 export const lado = { zurdo: false };
 const BALL = new THREE.SphereGeometry(1, 10, 8), STICK = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+// Contorno de tinta, como los mandos y el panel: una copia un poco más gorda, vista por dentro.
+const INK_LINE = new THREE.MeshBasicMaterial({ color: 0x2b2733, side: THREE.BackSide, toneMapped: false });
+function withLine(m, k = 1.28, axial = false) {
+  const o = new THREE.Mesh(m.geometry, INK_LINE);
+  o.scale.set(k, axial ? 1 : k, k);
+  o.frustumCulled = false;
+  m.add(o);
+  return m;
+}
 
 export class HandRig {
   constructor(hand, tipOffset) {
@@ -73,13 +83,13 @@ export class HandRig {
     for (const chain of CHAINS) {
       chain.forEach((name, i) => {
         if (!this.balls.has(name)) {
-          const m = new THREE.Mesh(BALL, FINGER_MAT[fingerOf(name)] || CLAY);
+          const m = withLine(new THREE.Mesh(BALL, FINGER_MAT[fingerOf(name)] || CLAY));
           m.frustumCulled = false;
           this.balls.set(name, m);
           this.visual.add(m);
         }
         if (i > 0) {
-          const s = new THREE.Mesh(STICK, FINGER_MAT[fingerOf(chain[i - 1])] || CLAY);
+          const s = withLine(new THREE.Mesh(STICK, FINGER_MAT[fingerOf(chain[i - 1])] || CLAY), 1.28, true);
           s.frustumCulled = false;
           this.sticks.push([chain[i - 1], name, s]);
           this.visual.add(s);

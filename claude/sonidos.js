@@ -176,8 +176,8 @@ const TOOL_FEEL = {
 // nombre: { f: archivos (se elige uno al azar), v: volumen, semi: tono de base, at/dur: trozo del archivo }
 const S = 'sonidos/';
 const REAL = {
-  tick: { f: ['k_tick_001', 'k_tick_002', 'k_tick_004'], v: 0.22 },
-  dial: { f: ['k_scroll_001', 'k_scroll_002', 'k_scroll_003', 'k_scroll_004', 'k_scroll_005'], v: 0.2 },
+  tick: { f: ['k_tick_002'], v: 0.13, gap: 70 },
+  dial: { f: ['k_tick_004'], v: 0.1, gap: 95 },
   clic: { f: ['o_pop2', 'o_pop4', 'o_pop7', 'o_pop9'], v: 0.5 },
   thock: { f: ['k_toggle_001', 'k_toggle_002', 'k_toggle_003', 'k_toggle_004'], v: 0.5 },
   pop: { f: ['o_pop1', 'o_pop3', 'o_pop6', 'o_pop8'], v: 0.55 },
@@ -354,7 +354,7 @@ class Sonidos {
     }
     const now = this.ctx.currentTime, def = SOUNDS[name] || [0, 0, 60], st = this.last[name] || (this.last[name] = { v: -1, at: -9, run: 0 });
     const since = (now - st.at) * 1000;
-    if (!delay && since < def[2]) return;
+    if (!delay && since < (this.real && REAL[name]?.gap || def[2])) return;
     // Si insistes con el mismo sonido, se va apagando: nunca llega a cansar.
     st.run = since < 350 ? Math.min(st.run + 1, 6) : 0;
     st.at = now;
@@ -375,7 +375,8 @@ class Sonidos {
     const wobble = tuned ? 0 : rnd(-0.55, 0.55);
     src.playbackRate.value = 2 ** ((semi + wobble) / 12);
     const g = this.ctx.createGain();
-    g.gain.value = vol * rnd(0.84, 1.08) * (1 / (1 + 0.1 * st.run));
+    // Si insistes, cada vez más bajito (los grabados aún más: se repiten menos).
+    g.gain.value = vol * rnd(0.84, 1.08) * (1 / (1 + (pick ? 0.3 : 0.1) * st.run));
     let tail = g;
     if (this.ctx.createStereoPanner) {
       const p = this.ctx.createStereoPanner();
