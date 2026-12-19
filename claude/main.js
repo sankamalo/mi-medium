@@ -9,7 +9,7 @@ import { createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from 
 import { CanvasPanel, CERA, kanit, mali, TEMAS, setTema, iconListeners } from './panel.js';
 import { parseModel, refType, REF_TYPES } from './referencia.js';
 import { STAMPS, addOwnStamp, removeOwnStamp, stampFromGrid, stampThumb } from './sellos.js';
-import { Live, fetchBlob, pack, unpack, API, server, checkServer, CLIENT_ID } from './live.js';
+import { Live, fetchBlob, pack, unpack, API, server, checkServer, CLIENT_ID, setMac, macAddress, MAC_CASA } from './live.js';
 import { idbGet, idbSet, idbDel, idbKeys } from './store.js';
 import { remeshSDF, bakeMesh, meshArea, subdivideQuads } from './remesh.js';
 import { createWebcam, calibUI } from './camara.js';
@@ -4886,7 +4886,7 @@ const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, co
 // El color va por nombre: así cambia con el tema.
 const PANEL_TABS = [[['brush', 'Pincel', 'blue'], ['shapes', 'Crear', 'red'], ['tech', 'Técnico', 'ink']], [['color', 'Colores', 'paper'], ['obra', 'Obra', 'red']]];
 const panelTab = ['brush', 'color'];
-const PANEL_PAGES = { tema: buildTemaPage, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
+const PANEL_PAGES = { mac: buildMacPage, tema: buildTemaPage, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
@@ -4914,7 +4914,7 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 140 + 150 + 130 + 24 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 140 + 150 + 130 + 24 : 150 + 8), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
       type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color: CERA[color],
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
@@ -4928,6 +4928,9 @@ function buildPanel() {
       },
     }));
   });
+  // El piloto del Mac: verde = conectado (A Blender llega al momento), rojo = sin Mac (va a la cola).
+  W.push({ type: 'button', x: PW - 8 - 150, y: 10, w: 150, h: TAB_H - 16, size: 22, plain: true, label: 'Mac', dot: server.ok ? '#4CC46A' : '#E5534B',
+    active: () => panelPage === 'mac', onClick: () => { macEdit = null; panelPage = panelPage === 'mac' ? 'main' : 'mac'; drawPanel(); } });
   // Arriba a la derecha, tres botones con dibujo: foto, menú sencillo y fijar el panel.
   const bh = TAB_H - 16, bx = CW - 8;
   W.push({ type: 'button', x: bx - 140, y: 10, w: 140, h: bh, size: 22, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
@@ -5328,6 +5331,34 @@ function applyTema(id, save = true) {
   if (save) try { localStorage.setItem('plastilinaTema', tema); } catch {}
   updateHud();
   drawPanel();
+}
+// El Mac: si está conectado y su dirección, con un teclado grande para cambiarla.
+let macEdit = null;
+server.listeners.push(() => { updateHud(); drawPanel(); });
+function buildMacPage() {
+  const W = [];
+  const M = 32, IW = PW - 2 * M;
+  W.push(panelBlock(8, 92, CERA.ink));
+  pageHead(W, 'Mac y Blender');
+  W.push(panelBlock(108, 580, CERA.paper));
+  W.push({ type: 'button', x: M, y: 126, w: IW, h: 70, size: 30, plain: true, dot: server.ok ? '#4CC46A' : '#E5534B',
+    label: server.ok ? 'Conectado: A Blender llega al momento' : 'Sin Mac: lo que mandes espera en la cola', onClick: () => checkServer().then(drawPanel) });
+  const addr = macEdit ?? macAddress();
+  W.push({ type: 'label', x: M, y: 226, size: 24, text: macEdit === null ? 'Dirección del Mac:' : 'Escribe la dirección:' });
+  W.push({ type: 'label', x: M, y: 262, size: 38, head: true, max: IW, text: addr + (macEdit !== null ? '|' : '') });
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', ':'];
+  const kw = (IW - 3 * 8) / 4;
+  keys.forEach((k, i) => W.push({ type: 'button', x: M + (i % 4) * (kw + 8), y: 300 + Math.floor(i / 4) * 66, w: kw, h: 58, size: 32, plain: true, group: 'tecla', label: k,
+    onClick: () => { macEdit = (macEdit ?? '') + k; drawPanel(); } }));
+  const bw = (IW - 16) / 3, by = 502;
+  W.push({ type: 'button', x: M, y: by, w: bw, h: 62, size: 24, plain: true, label: '⌫ Borrar', onClick: () => { macEdit = (macEdit ?? macAddress()).slice(0, -1); drawPanel(); } });
+  W.push({ type: 'button', x: M + bw + 8, y: by, w: bw, h: 62, size: 24, plain: true, label: 'El de casa', onClick: () => { macEdit = null; setMac(MAC_CASA).then(drawPanel); drawPanel(); } });
+  W.push({ type: 'button', x: M + 2 * (bw + 8), y: by, w: bw, h: 62, size: 24, plain: true, fill: CERA.yellow, label: 'Guardar', onClick: () => {
+    if (macEdit !== null) setMac(macEdit.includes(':') ? macEdit : macEdit + ':8443').then(drawPanel);
+    macEdit = null; drawPanel();
+  } });
+  W.push({ type: 'label', x: M, y: 600, size: 21, wrap: IW, text: 'En el Mac: servidor y Blender encendidos, y las gafas en la misma Wi-Fi. La primera vez abre la dirección del Mac en el navegador y acepta el aviso.' });
+  return W;
 }
 function buildTemaPage() {
   const W = [];

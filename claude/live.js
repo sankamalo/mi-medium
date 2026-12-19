@@ -10,9 +10,23 @@ export const CLIENT_ID = Math.random().toString(36).slice(2, 10);
 // Si la app está instalada desde otra web, se apunta al Mac con ?mac=IP:8443 (se recuerda).
 const qsMac = new URLSearchParams(location.search).get('mac');
 try { if (qsMac !== null) localStorage.setItem('miMediumMac', qsMac.trim()); } catch {}
+// Abierta desde GitHub sin nada guardado: el Mac de casa, ya puesto. Se cambia en Técnico → Mac.
+const DEFAULT_MAC = '192.168.1.23:8443';
 let savedMac = '';
 try { savedMac = localStorage.getItem('miMediumMac') || ''; } catch {}
-export const API = savedMac ? (/^https?:\/\//.test(savedMac) ? savedMac : 'https://' + savedMac).replace(/\/$/, '') : '';
+if (!savedMac && location.hostname.endsWith('github.io')) savedMac = DEFAULT_MAC;
+const normMac = (m) => (m ? (/^https?:\/\//.test(m) ? m : 'https://' + m).replace(/\/$/, '') : '');
+export let API = normMac(savedMac);
+export const MAC_CASA = DEFAULT_MAC;
+// Cambiar de Mac sin recargar (dentro de las gafas recargar te saca de la VR).
+export function setMac(m) {
+  m = (m || '').trim();
+  try { localStorage.setItem('miMediumMac', m); } catch {}
+  API = normMac(m);
+  if (server.ok) { server.ok = false; server.listeners.forEach((f) => f(false)); }
+  return checkServer();
+}
+export const macAddress = () => API.replace(/^https?:\/\//, '') || location.host;
 
 // ¿Está el Mac al alcance? Se comprueba al arrancar y cada 10 s (sin Wi-Fi = trabajar sin él).
 export const server = { ok: false, blender: false, listeners: [] };
