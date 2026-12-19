@@ -8,7 +8,7 @@ import { SDFGrid, BLADE } from './motor/sdf.js';
 import { meshRegion, mergeChunks, quadsToTris, quadsToLines, toOBJ, parseOBJ, srgbToLinear } from './motor/mesher.js';
 import { RadialMenu, LABELS, TOOL_COLORS, SHAPE_ICON } from './interfaz/radial.js';
 import { toFBX } from './motor/fbx.js';
-import { createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from './interfaz/flor.js';
+import { coatPads, createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from './interfaz/flor.js';
 import { CanvasPanel, CERA, kanit, mali } from './interfaz/panel.js';
 import { parseModel, refType, REF_TYPES } from './interfaz/referencia.js';
 import { STAMPS, addOwnStamp, removeOwnStamp, stampFromGrid, stampThumb } from './motor/sellos.js';
@@ -24,7 +24,7 @@ import { OPCIONES } from './interfaz/anadir.js';
 import { Receptor } from './conexion/llamada.js';
 import { looksBlack, findSheet, flattenSheet } from './interfaz/hoja.js';
 import { Tutorial } from './interfaz/tutorial.js';
-import { HandRig, handGlow, FINGER_COLORS } from './interfaz/manosxr.js';
+import { coatHands, HandRig, handGlow, FINGER_COLORS } from './interfaz/manosxr.js';
 import { parsePiece, PIECE_TYPES, meshField } from './motor/pieza.js';
 
 // Por encima de 512 (pedido el 2026-12-03 para el premio Drago): más finos, más pesados.
@@ -3052,6 +3052,8 @@ $('btnUndo').onclick = undo;
 $('btnExport').onclick = exportModel;
 $('btnShare').onclick = shareModel;
 $('btnFoto').onclick = fotoPNG;
+$('lessRes').onclick=()=>stepBrush(-1);
+$('moreRes').onclick=()=>stepBrush(1);
 $('btnSym').onclick = () => choose('sym');
 $('btnWire').onclick = () => choose('wire');
 document.querySelectorAll('#bakeSizes [data-bake]').forEach((b) => (b.onclick = () => { state.bakeSize = +b.dataset.bake; updateHud(); }));
@@ -3228,6 +3230,7 @@ function updateHud() {
   $('shapeReset').hidden = !active.shape || !active.remesh;
   $('shapeExtrude').hidden = !active.shape || !active.remesh;
   $('shapeExtrude').classList.toggle('on', shapeUI.extrude);
+  $('brushLevel').textContent=brushReadout();
   document.querySelectorAll('#resRow [data-res]').forEach((b) => b.classList.toggle('on', +b.dataset.res === brushRes()));
   $('btnWire').classList.toggle('on', state.wire);
   document.querySelectorAll('#bakeSizes [data-bake]').forEach((b) => b.classList.toggle('on', +b.dataset.bake === state.bakeSize));
@@ -4688,7 +4691,7 @@ function mergeBarPaint(p, dt) {
 
 // ---------- Panel de la mano izquierda (gafas) ----------
 // El panel son dos columnas, cada una con dos pestañas: PW y PANE_H son lo que mide una columna por dentro.
-const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, CH = TAB_H + PANE_H, PANEL_W = 0.44, PANEL_H = PANEL_W * (CH / CW);
+const PW = 768, PANE_H = 700, TAB_H = 72, CW = PW * 2, BODY_H = TAB_H + PANE_H, CH = BODY_H + 112, PANEL_W = 0.47, PANEL_H = PANEL_W * (CH / CW);
 let delLayerUntil = 0, obraNuevaUntil = 0;
 let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta encima de ellas
 const panel = new CanvasPanel(CW, CH, buildPanel);
@@ -4790,10 +4793,11 @@ Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => doc
 
 // Bloque de color: agrupa lo que va junto. Azul: el pincel. Papel: color y capas. Rojo: la obra. Negro: lo técnico.
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
-const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color y capas', CERA.paper], ['obra', 'Obra', CERA.red]]];
+const PANEL_TABS = [[['brush', 'Pincel', CERA.blue], ['shapes', 'Crear', CERA.red], ['tech', 'Técnico', CERA.ink]], [['color', 'Color', CERA.paper], ['obra', 'Obra', CERA.red]]];
 const panelTab = ['brush', 'color'];
 function chooseAero(i){
   changeTheme(i);
+  coatPads();coatHands();
   flower.refresh();
   drawPanel();
   sfx.play('aero');
@@ -4808,10 +4812,36 @@ function buildAero(){
 }
 const PANEL_PAGES = { aero:buildAero, taller: buildLab, sonido: buildSoundPage, llamada: buildCallPage, unir: buildMergePage, pincel: buildBrushPage, sellos: buildStampsPage, material: buildMaterialPage, bg: buildBgPage, refs: buildRefPage, importar: buildPiecePage, anim: buildAnimPage, export: buildExportPage, todo: buildAllPage };
 const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna izquierda
-const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
+const PAGE_SPAN = new Set(['todo','pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
 const PANEL_TAB_PAGES = { brush: buildBrushTab, tech: buildTechTab, text: buildTextTab, shapes: buildShapesTab, color: buildColorTab, obra: buildObraTab };
-function buildPanel() {
+function stepBrush(dir){
+  const n=brushRes();
+  const next=dir>0?RES_STEPS.find(x=>x>n):[...RES_STEPS].reverse().find(x=>x<n);
+  if(next)setRes(next);
+}
+function brushReadout(){
+  const n=brushRes(),level=RES_STEPS.indexOf(n)+1;
+  return (level?'Nivel '+level+'   ·   ':'')+n+'³';
+}
+function buildPanel(){
+  const W=buildContent(), y=BODY_H+20;
+  const btn=(x,w,label,onClick,primary=false)=>W.push({type:'button',x,y,w,h:74,size:32,label,onClick,primary});
+  W.push({type:'block',x:8,y:BODY_H+8,w:(sencillo?PW:CW)-16,h:96,color:CERA.ink});
+  if(sencillo){
+    btn(32,320,'Deshacer',undo);
+    btn(376,360,'Foto PNG',()=>fotoPNG(),true);
+  }else{
+    btn(30,94,'−',()=>stepBrush(-1));
+    W.push({type:'label',x:368,y:y+37,align:'center',head:true,size:36,max:446,text:'Pincel   '+brushReadout()});
+    btn(612,94,'+',()=>stepBrush(1));
+    btn(766,220,'Deshacer',undo);
+    btn(1008,236,'Foto PNG',()=>fotoPNG(),true);
+    btn(1266,238,'A Blender',blenderButton,true);
+  }
+  return W;
+}
+function buildContent() {
   if (sencillo) return buildSencillo();
   const W = [];
   const put = (list, pane) => {
@@ -4834,9 +4864,9 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 176 + 208 : 0), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 176 + 220 : 0), tw = (room - 16 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
-      type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color,
+      type: 'tab', x: pane * PW + 8 + i * (tw + 16), y: 8, w: tw, h: TAB_H - 8, label: name, color,
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
       onClick: () => {
         panelTab[pane] = id;
@@ -4849,16 +4879,16 @@ function buildPanel() {
     }));
   });
   W.push({ type: 'button', x: CW - 8 - 168, y: 12, w: 168, h: TAB_H - 20, size: 24, label: xr.panelPinned ? 'A la mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
-  W.push({ type: 'button', x: CW - 8 - 168 - 8 - 200, y: 12, w: 200, h: TAB_H - 20, size: 24, fill: CERA.yellow, label: '− Sencillo', onClick: () => setSencillo(true) });
+  W.push({ type: 'button', x: CW - 8 - 168 - 14 - 200, y: 12, w: 200, h: TAB_H - 20, size: 27, label: 'Sencillo', onClick: () => setSencillo(true) });
   return W;
 }
 // El panel sencillo: solo la mitad izquierda del panel (la otra queda transparente y no se puede tocar).
 function buildSencillo() {
   const W = [];
   const M = 32, IW = PW - 2 * M, hw = (IW - 12) / 2;
-  W.push({ type: 'block', x: 8, y: 8, w: PW - 16, h: CH - 16, color: CERA.paper });
+  W.push({ type: 'block', x: 8, y: 8, w: PW - 16, h: BODY_H - 16, color: CERA.paper });
   W.push({ type: 'button', x: M, y: 28, w: hw, h: 92, size: 36, label: 'Simetría', active: () => symOn(), onClick: () => choose('sym') });
-  W.push({ type: 'button', x: M + hw + 12, y: 28, w: hw, h: 92, size: 36, label: '↶ Deshacer', onClick: () => undo() });
+  W.push({ type: 'button', x: M + hw + 12, y: 28, w: hw, h: 92, size: 36, label: 'Guardar', onClick: () => saveObra() });
   W.push({
     type: 'slider', x: M, y: 168, w: IW, h: 30, label: 'Tamaño',
     get: () => radiusToT(state.radius), set: (v) => (state.radius = tToRadius(v)),
@@ -4893,14 +4923,13 @@ function buildSencillo() {
     W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 52, label: L.visible ? 'Ver' : '—', size: 20, onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
   });
   const armNew = performance.now() < obraNuevaUntil;
-  W.push({ type: 'button', x: M, y: CH - 84, w: 220, h: 60, size: 24, label: armNew ? '¿Seguro?' : '✦ Obra nueva', active: () => armNew, onClick: async () => {
+  W.push({ type: 'button', x: M, y: BODY_H - 84, w: 220, h: 60, size: 24, label: armNew ? '¿Seguro?' : '✦ Obra nueva', active: () => armNew, onClick: async () => {
     if (performance.now() < obraNuevaUntil) { obraNuevaUntil = 0; await newObra(); }
     else { obraNuevaUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
     drawPanel();
   } });
-  W.push({ type: 'label', x: M + 232, y: CH - 62, size: 17, max: IW - 230 - 244, text: 'X / Y: menú' });
-  W.push({ type: 'label', x: M + 232, y: CH - 38, size: 17, max: IW - 230 - 244, text: 'X/Y + gatillo: borrar' });
-  W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, label: '＋ Todo el menú', onClick: () => setSencillo(false) });
+  W.push({type:'label',x:M+235,y:BODY_H-54,text:brushReadout(),size:26,max:224});
+  W.push({ type: 'button', x: PW - M - 210, y: BODY_H - 84, w: 210, h: 60, size: 24, label: '＋ Todo el menú', onClick: () => setSencillo(false) });
   return W;
 }
 // Cambia entre el panel sencillo y el de siempre. El panel 3D mide lo mismo; en sencillo solo se usa
@@ -4926,7 +4955,6 @@ function placeSencillo() {
     g.position.x = off + x * half + x * 0.008;
   });
   wheelPanel.position.x = off + half + WHEEL_SIZE / 2 + 0.012;
-  fotoBtn.position.x = off;
 }
 // ---------- Lo que más usas ----------
 // Se cuenta solo en estas gafas (o este Mac) y no sale de aquí. Los botones de «Lo que más usas» se fijan
@@ -5021,103 +5049,51 @@ function buildLab(){
   return W;
 }
 
+let quickOffset=0;
 function buildBrushTab() {
-  const W = [];
-  const M = 32, IW = PW - 2 * M;
-  W.push(panelBlock(8, 548, CERA.blue));
-  W.push({ type: 'label', x: M, y: 54, head: true, text: label(activeTool()) + (state.invert ? ' ' + t('(invertido)') : ''), size: 50, max: IW * 0.55 });
-  W.push({ type: 'label', x: PW - M, y: 54, text: infoText(), align: 'right', size: 22, max: IW * 0.43 });
-  W.push({
-    type: 'slider', x: M, y: 128, w: IW, h: 30, label: 'Tamaño',
-    get: () => radiusToT(state.radius), set: (t) => (state.radius = tToRadius(t)),
-    text: () => Math.round(state.radius * 1000) / 10 + '',
-  });
-  W.push({
-    type: 'slider', x: M, y: 208, w: IW, h: 30, label: 'Fuerza',
-    get: () => (state.strength - 0.05) / 0.95, set: (t) => (state.strength = 0.05 + t * 0.95),
-    text: () => Math.round(state.strength * 100) + '%',
-  });
-  W.push({ type: 'label', x: M, y: 280, size: 22, text: 'Lo que más usas' });
-  const fw = (IW - 4 * 8) / 5;
-  favorites.forEach((k, i) => W.push({
-    type: 'button', x: M + (i % 5) * (fw + 8), y: 300 + Math.floor(i / 5) * 68, w: fw, h: 58, size: 22, group: 'fav',
-    label: FAV[k].label(), active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
-  }));
-  const tw2 = (IW - 20) / 3;
-  W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Taller ▸', size: 28, onClick: () => { panelPage = 'taller'; drawPanel(); } });
-  W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
-  if(!xr.hands) W.push({ type:'button', x:M, y:520,w:IW,h:48,size:23,fill:CERA.yellow,
-    label:southpaw?'Zurdo   ·   Cambiar a diestro':'Diestro   ·   Cambiar a zurdo',onClick:()=>chooseSide(!southpaw) });
-  W.push({type:'button',x:M+2*(tw2+10),y:450,w:tw2,h:64,label:'Tema Aero',size:27, onClick:()=>{panelPage='aero';drawPanel();}});
-  // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
-  // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
+  const W=[panelBlock(8,684,CERA.blue)];
+  const M=36,IW=696,go=id=>()=>{panelPage=id;drawPanel();};
+  W.push({type:'label',x:M,y:58,head:true,text:label(activeTool())+(state.invert?' · Invertido':''),size:46,max:440});
+  W.push({type:'button',x:500,y:24,w:232,h:68,label:'Ajustes',size:31,onClick:go('pincel')});
+  W.push({type:'slider',x:M,y:152,w:IW,h:32,label:'Tamaño',get:()=>radiusToT(state.radius),set:v=>state.radius=tToRadius(v),text:()=>Math.round(state.radius*1000)/10+' cm'});
+  W.push({type:'slider',x:M,y:252,w:IW,h:32,label:'Fuerza',get:()=>(state.strength-.05)/.95,set:v=>state.strength=.05+v*.95,text:()=>Math.round(state.strength*100)+'%'});
+  const pages=Math.max(1,Math.ceil(favorites.length/3));
+  quickOffset%=pages;
+  W.push({type:'label',x:M,y:343,text:'Favoritos',size:32,head:true});
+  W.push({type:'button',x:500,y:312,w:232,h:62,label:'Más   '+(quickOffset+1)+' / '+pages,size:28,onClick:()=>{quickOffset=(quickOffset+1)%pages;drawPanel();}});
+  favorites.slice(quickOffset*3,quickOffset*3+3).forEach((k,i)=>W.push({type:'button',x:M+i*238,y:392,w:220,h:78,size:30,label:k==='smooth'?'Suavizar':FAV[k].label(),active:()=>FAV[k].on?.()||false,onClick:FAV[k].go}));
+  const row=(y,items)=>items.forEach(([label,onClick],i)=>W.push({type:'button',x:M+i*238,y,w:220,h:78,size:30,label,onClick}));
+  row(490,[['Taller',go('taller')],['Sellos',go('sellos')],['Tema Aero',go('aero')]]);
   if (state.lathe) {
-    W.push({ type: 'slider', x: M, y: 590, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
+    W.push({ type: 'slider', x: M, y: 630, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
   } else if (tut?.active) {
     const bw = (IW - 10) / 2;
-    W.push({ type: 'button', x: M, y: 574, w: bw, h: 54, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
-    W.push({ type: 'button', x: M + bw + 10, y: 574, w: bw, h: 54, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
+    W.push({ type: 'button', x: M, y: 588, w: bw, h: 78, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
+    W.push({ type: 'button', x: M + bw + 10, y: 588, w: bw, h: 78, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
   }
-  if(!state.lathe && !tut?.active) {
-    const w=(IW-20)/3;
-    [['Deshacer',undo],['Sellos',()=>{panelPage='sellos';drawPanel();}],['A Blender',blenderButton]].forEach(([label,onClick],i)=>W.push({type:'button',label,onClick,x:M+i*(w+10),y:578,w,h:78,size:25,fill:i===2?CERA.yellow:CERA.paper}));
-  }
+  if(!state.lathe && !tut?.active)row(588,[['Pinceles',go('todo')],['Escala 1:1',resetScale],xr.hands?['Recorrido',startTutorial]:[southpaw?'Zurdo ⇄':'Diestro ⇄',()=>chooseSide(!southpaw)]]);
   return W;
 }
 // Todo lo del pincel, como estaba antes.
-function buildAllPage() {
-  const W = [];
-  const M = 32, IW = PW - 2 * M;
-  W.push(panelBlock(8, 548, CERA.blue));
-  W.push({ type: 'label', x: M, y: 54, head: true, text: label(activeTool()) + (state.invert ? ' ' + t('(invertido)') : ''), size: 50, max: IW * 0.55 });
-  W.push({ type: 'button', x: PW - M - 160, y: 24, w: 160, h: 56, label: '◂ Volver', size: 24, onClick: () => { panelPage = 'main'; drawPanel(); } });
-  W.push({
-    type: 'slider', x: M, y: 128, w: IW, h: 30, label: 'Tamaño',
-    get: () => radiusToT(state.radius), set: (t) => (state.radius = tToRadius(t)),
-    text: () => Math.round(state.radius * 1000) / 10 + '',
-  });
-  W.push({
-    type: 'slider', x: M, y: 208, w: IW, h: 30, label: 'Fuerza',
-    get: () => (state.strength - 0.05) / 0.95, set: (t) => (state.strength = 0.05 + t * 0.95),
-    text: () => Math.round(state.strength * 100) + '%',
-  });
-  W.push({
-    type: 'slider', x: M, y: 288, w: IW - 176, h: 30, label: 'Estabilizar (línea recta)',
-    get: () => state.stab, set: (t) => (state.stab = Math.round(t * 20) / 20),
-    text: () => (state.stab ? Math.round(state.stab * 100) + '%' : t('no')),
-  });
-  W.push({ type: 'button', x: PW - M - 160, y: 262, w: 160, h: 58, label: 'Presión', size: 24, group: 'press', active: () => state.sens, onClick: () => choose('stroke:sens') });
-  const tw = (IW - 4 * 8) / 5;
-  TOOL_KEYS.forEach((tl, i) => W.push({
-    type: 'button', x: M + (i % 5) * (tw + 8), y: 340 + Math.floor(i / 5) * 68, w: tw, h: 58, size: 24, group: 'tools',
-    label: { move: 'Mover', grab: 'Arrastrar', smooth: 'Suaviz.' }[tl] || label(tl),
-    active: () => state.tool === tl, onClick: () => choose(tl),
-  }));
-  const hw = (IW - 3 * 10) / 4;
-  W.push({ type: 'button', x: M, y: 480, w: hw, h: 58, label: 'Traer aquí', size: 24, group: 'nav',
-    onClick: FAV.traer.go });
-  W.push({ type: 'button', x: M + hw + 10, y: 480, w: hw, h: 58, label: 'Pincel ▸', size: 24, group: 'nav',
-    onClick: () => { panelPage = 'pincel'; drawPanel(); } });
-  W.push({ type: 'button', x: M + 2 * (hw + 10), y: 480, w: hw, h: 58, label: 'Material ▸', size: 24, group: 'nav',
-    onClick: () => { panelPage = 'material'; drawPanel(); } });
-  W.push({ type: 'button', x: M + 3 * (hw + 10), y: 480, w: hw, h: 58, label: 'Fondo ▸', size: 24, group: 'nav',
-    onClick: () => { panelPage = 'bg'; drawPanel(); } });
-  if (state.lathe) {
-    W.push({ type: 'slider', x: M, y: 586, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
-  } else if (tut?.active) {
-    const bw = (IW - 10) / 2;
-    W.push({ type: 'button', x: M, y: 556, w: bw, h: 54, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
-    W.push({ type: 'button', x: M + bw + 10, y: 556, w: bw, h: 54, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
-  } else W.push({ type: 'button', x: M, y: 556, w: IW, h: 54, label: xr.hands ? '▶ Recorrido de manos' : '▶ Recorrido del mando', size: 28, onClick: startTutorial });
-  W.push({ type: 'label', x: M, y: 634, size: 22, text: 'Resolución' });
-  const rw = (IW - (RES_STEPS.length - 1) * 6) / RES_STEPS.length;
-  RES_STEPS.forEach((n, i) => W.push({
-    type: 'button', x: M + i * (rw + 6), y: 650, w: rw, h: 44, label: String(n), plain: true, size: n >= 1000 ? 17 : 19, group: 'res',
-    active: () => brushRes() === n, onClick: () => setRes(n),
-  }));
+function buildAllPage(){
+  const W=[panelBlock(8,684,CERA.blue)];
+  pageHead(W,'Pinceles');
+  TOOL_KEYS.forEach((tl,i)=>W.push({type:'button',x:36+(i%2)*360,y:122+Math.floor(i/2)*112,
+    w:336,h:90,size:34,label:({move:'Mover',grab:'Arrastrar',smooth:'Suavizar'})[tl]||label(tl),
+    active:()=>state.tool===tl,onClick:()=>choose(tl)}));
+  W.push(panelBlock(8,684,CERA.paper));
+  W.push({type:'label',x:36,y:56,text:'Ajustes del trazo',head:true,size:40});
+  const slider=(y,label,get,set,text)=>W.push({type:'slider',x:36,y,w:696,h:32,label,get,set,text});
+  slider(150,'Tamaño',()=>radiusToT(state.radius),v=>state.radius=tToRadius(v),()=>Math.round(state.radius*1000)/10+' cm');
+  slider(246,'Fuerza',()=>(state.strength-.05)/.95,v=>state.strength=.05+v*.95,()=>Math.round(state.strength*100)+'%');
+  slider(342,'Estabilizar',()=>state.stab,v=>state.stab=Math.round(v*20)/20,()=>Math.round(state.stab*100)+'%');
+  const go=id=>()=>{panelPage=id;drawPanel();};
+  const items=[['Presión',()=>choose('stroke:sens')],['Forma y textura',go('pincel')],['Material',go('material')],['Fondo',go('bg')],['Traer aquí',FAV.traer.go],['Recorrido',startTutorial]];
+  if(tut?.active)items.splice(4,2,['Saltar paso',()=>{tut.next();drawPanel();}],['Salir del recorrido',()=>{tut.stop();drawPanel();}]);
+  items.forEach(([label,onClick],i)=>W.push({type:'button',x:36+(i%2)*360,y:406+Math.floor(i/2)*94,w:336,h:74,size:30,label,onClick,active:()=>i===0&&state.sens}));
   return W;
 }
-const LAYER_ROWS = 4;
+const LAYER_ROWS = 3;
 let layerTop = null; // la primera capa que se ve en la lista del panel; null = las últimas
 const layerFirst = () => Math.max(0, Math.min(layerTop ?? Infinity, layers.length - LAYER_ROWS));
 function scrollLayers(dir) {
@@ -5136,21 +5112,21 @@ function buildColorTab() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 616, CERA.paper));
-  W.push({ type: 'label', x: M, y: 44, head: true, text: 'COLOR', size: 28 });
+  W.push({ type: 'label', x: M, y: 44, head: true, text: 'Color', size: 32 });
   W.push({ type: 'swatch', plus: true, x: PW - M - 48, y: 14, w: 48, h: 48, color: CERA.white, active: () => wheelPanel.visible,
     onClick: () => { wheelPanel.visible = !wheelPanel.visible; if (wheelPanel.visible) placeWheelMark(state.color); } });
-  const sw = (IW - 7 * 8) / 8;
+  const sw = (IW - 7 * 16) / 8;
   PALETTE.forEach((hex, i) => W.push({
-    type: 'swatch', x: M + (i % 8) * (sw + 8), y: 66 + Math.floor(i / 8) * (sw + 8), w: sw, h: sw,
+    type: 'swatch', x: M + (i % 8) * (sw + 16), y: 66 + Math.floor(i / 8) * (sw + 16), w: sw, h: sw,
     color: hex, active: () => state.color === hex, onClick: () => setColor(hex),
   }));
   const yl = 278;
-  W.push({ type: 'label', x: M, y: yl, head: true, text: 'CAPAS', size: 28 });
+  W.push({ type: 'label', x: M, y: yl, head: true, text: 'Capas', size: 32 });
   // Quitar pide un segundo toque: dentro de las gafas no hay ventana de confirmar.
   const armed = performance.now() < delLayerUntil;
-  W.push({ type: 'button', x: PW - M - 134, y: yl - 26, w: 134, h: 50, label: '+ Capa', size: 22, group: 'lay', onClick: newLayer });
+  W.push({ type: 'button', x: PW - M - 134, y: yl - 26, w: 134, h: 58, label: '+ Capa', size: 27, group: 'lay', onClick: newLayer });
   const many = mergePick.size > 1;
-  W.push({ type: 'button', x: PW - M - 134 - 8 - 134, y: yl - 26, w: 134, h: 50, label: armed ? '¿Seguro?' : many ? t('− {0} capas', mergePick.size) : '− Capa', size: 22, group: 'lay', active: () => armed, onClick: () => {
+  W.push({ type: 'button', x: PW - M - 134 - 8 - 134, y: yl - 26, w: 134, h: 58, label: armed ? '¿Seguro?' : many ? t('− {0} capas', mergePick.size) : '− Capa', size: 27, group: 'lay', active: () => armed, onClick: () => {
     if (performance.now() < delLayerUntil) { delLayerUntil = 0; deleteLayers(deleteTargets(), false); }
     else {
       delLayerUntil = performance.now() + 3000;
@@ -5159,27 +5135,27 @@ function buildColorTab() {
     drawPanel();
   } });
   // Con varias elegidas, al lado de borrarlas está unirlas.
-  if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 50, label: t('Unir {0}', mergePick.size), size: 22, group: 'lay', active: () => true, onClick: mergeLayers });
-  else W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 50, label: 'Animar ▸', size: 22, group: 'lay', onClick: () => { panelPage = 'anim'; drawPanel(); } });
+  if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 58, label: t('Unir {0}', mergePick.size), size: 27, group: 'lay', active: () => true, onClick: mergeLayers });
+  else W.push({ type: 'button', x: PW - M - 2 * 134 - 16 - 150, y: yl - 26, w: 150, h: 58, label: 'Animar', size: 27, group: 'lay', onClick: () => { panelPage = 'anim'; drawPanel(); } });
   const first = layerFirst();
   layers.slice(first, first + LAYER_ROWS).forEach((L, i) => {
-    const y = yl + 36 + i * 60;
-    W.push({ type: 'button', x: M, y, w: IW - 96, h: 50, label: `${L.name}  ·  ${L.frames.length > 1 ? t('{0} fot.', L.frames.length) : L.grid.res + '³'}${L.remesh ? '  ⊞' : ''}`, plain: true,
-      dot: L.color, size: 22, active: () => L === active, onClick: () => setActive(L) });
+    const y = yl + 44 + i * 76;
+    W.push({ type: 'button', x: M + 64, y, w: IW - 164, h: 58, label: `${L.name}  ·  ${L.frames.length > 1 ? t('{0} fot.', L.frames.length) : L.grid.res + '³'}${L.remesh ? '  ⊞' : ''}`, plain: true,
+      size: 27, active: () => L === active, onClick: () => setActive(L) });
     // El círculo de color elige la capa para unirla; se puede pulsar con holgura.
-    W.push({ type: 'swatch', x: M + 3, y: y + 1, w: 48, h: 48, color: L.color, active: () => mergePick.has(L), onClick: () => pickForMerge(L) });
-    W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 50, label: L.visible ? 'Ver' : '—', size: 20,
+    W.push({ type: 'swatch', x: M + 3, y: y + 4, w: 50, h: 50, color: L.color, active: () => mergePick.has(L), onClick: () => pickForMerge(L) });
+    W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 58, label: L.visible ? 'Ver' : '—', size: 26,
       onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
   });
-  const yb = yl + 36 + LAYER_ROWS * 60;
-  W.push({ type: 'button', x: M, y: yb, w: 76, h: 50, label: '▲', size: 24, plain: true, group: 'scroll', onClick: () => scrollLayers(-1) });
-  W.push({ type: 'button', x: M + 84, y: yb, w: 76, h: 50, label: '▼', size: 24, plain: true, group: 'scroll', onClick: () => scrollLayers(1) });
-  W.push({ type: 'label', x: M + 172, y: yb + 25, size: 22, text: `${first + 1}–${Math.min(first + LAYER_ROWS, layers.length)} / ${layers.length}` });
-  if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 240, y: yb, w: 240, h: 50, label: t('Unir {0} capas', mergePick.size), plain: true, size: 24, active: () => true, onClick: mergeLayers });
-  else W.push({ type: 'label', x: PW - M - 330, y: yb + 25, size: 20, max: 330, text: 'Toca los círculos para unir o borrar' });
+  const yb = yl + 44 + LAYER_ROWS * 76;
+  W.push({ type: 'button', x: M, y: yb, w: 76, h: 58, label: '▲', size: 24, plain: true, group: 'scroll', onClick: () => scrollLayers(-1) });
+  W.push({ type: 'button', x: M + 84, y: yb, w: 76, h: 58, label: '▼', size: 24, plain: true, group: 'scroll', onClick: () => scrollLayers(1) });
+  W.push({ type: 'label', x: M + 172, y: yb + 25, size: 27, text: `${first + 1}–${Math.min(first + LAYER_ROWS, layers.length)} / ${layers.length}` });
+  if (mergePick.size > 1) W.push({ type: 'button', x: PW - M - 240, y: yb, w: 240, h: 58, label: t('Unir {0} capas', mergePick.size), plain: true, size: 24, active: () => true, onClick: mergeLayers });
+  else W.push({ type: 'label', x: PW - M - 330, y: yb + 25, size: 26, max: 330, text: 'Círculo para elegir' });
   W.push(panelBlock(632, 60, CERA.red));
   W.push({ type: 'label', x: M, y: 666, head: true, text: t('OBRA: {0}', obraName()) + (obraDirty() ? ' •' : ''), size: 24, max: IW - 190 });
-  W.push({ type: 'button', x: PW - M - 170, y: 642, w: 170, h: 46, label: 'Guardar', size: 22, active: () => obraDirty(), onClick: () => saveObra() });
+  W.push({ type: 'button', x: PW - M - 170, y: 638, w: 170, h: 56, label: 'Guardar', size: 27, active: () => obraDirty(), onClick: () => saveObra() });
   return W;
 }
 function buildObraTab() {
@@ -5329,9 +5305,9 @@ function buildBrushPage() {
   row('COPIAS DE LA RADIAL', [3, 4, 5, 6, 8].map((n) => ['radial:' + n, String(n)]));
   row('TORNO', [['sym:lathe', 'Girar']]);
   W.push({ type: 'slider', x: M, y: y + 32, w: IW, h: 30, label: 'Velocidad', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
-  W.push({ type: 'label', x: M, y: y + 88, size: 22, wrap: IW, text: 'Torno: deja la mano quieta y la pieza se forma al girar. Mueve el eje con la bola amarilla.' });
+  W.push({ type: 'label', x: M, y: y + 88, size: 27, wrap: IW, text: 'Torno · Mantén la mano quieta al girar.' });
   y += 170;
-  W.push({ type: 'label', x: M, y: y - 8, size: 20, max: IW, text: 'Simetría: coge la bola amarilla con el gatillo para moverla y girarla.' });
+  W.push({ type: 'label', x: M, y: y - 8, size: 27, max: IW, text: 'Mueve el eje con la bola amarilla.' });
   return W;
 }
 // Página de los sellos: una rejilla de dibujitos; primero el botón de guardar tu capa.
@@ -5382,7 +5358,7 @@ function buildExportPage() {
   const bw = (IW - 10) / 2;
   W.push({ type: 'button', x: M, y: 372, w: bw, h: 70, size: 26, group: 'to', label: 'Compartir', onClick: () => shareModel() });
   W.push({ type: 'button', x: M + bw + 10, y: 372, w: bw, h: 70, size: 26, group: 'to', label: 'A Blender', onClick: () => choose('export') });
-  W.push({ type: 'button', x: M, y: 456, w: IW, h: 70, size: 26, label: 'Foto PNG (sin fondo)', onClick: () => fotoPNG() });
+  W.push({type:'label',x:M,y:508,size:28,wrap:IW,text:'Foto PNG guarda la vista sin fondo tras la cuenta atrás.'});
   return W;
 }
 // Página de animación: la tira de fotogramas de la capa activa y los mandos para reproducir.
@@ -5803,8 +5779,6 @@ function xrFrame(dt) {
   let trigDown = trig > 0.5;
   const ax = gpR.axes[2] || 0, ay = gpR.axes[3] || 0;
 
-  // El botón fijo de Foto PNG va antes que todo: si apuntas a él, el gatillo es para él.
-  if (fotoBtnFrame(right, trigDown)) { trig = 0; trigDown = false; }
 
   // Panel izquierdo abierto: el mando derecho apunta con un rayo.
   if (panel3d.visible && !xr.stroking) {
@@ -6274,75 +6248,6 @@ const live = {
   },
 };
 
-// ---------- Botón fijo «Foto PNG · Let me out!» (gafas) ----------
-// Siempre a la vista, abajo y delante de ti, fuera de los menús: no se puede esconder. Sigue tu
-// cabeza con calma (solo cuando giras bastante). Se pulsa apuntando con el mando derecho (o la mano)
-// y apretando el gatillo / pellizco. Es lo que hay que decir a quien termina: «dale a Foto PNG».
-const fotoBtnCanvas = document.createElement('canvas');
-fotoBtnCanvas.width = 1024; fotoBtnCanvas.height = 224;
-const fotoBtnTex = new THREE.CanvasTexture(fotoBtnCanvas);
-fotoBtnTex.colorSpace = THREE.SRGBColorSpace;
-function drawFotoBtn(hover) {
-  const g = fotoBtnCanvas.getContext('2d'), W = 1024, H = 224;
-  g.clearRect(0, 0, W, H);
-  g.fillStyle = '#2b2733';
-  g.beginPath(); g.roundRect(6, 6, W - 12, H - 12, (H - 12) / 2); g.fill();
-  g.fillStyle = hover ? '#fff1b8' : '#ffdf85';
-  g.beginPath(); g.roundRect(20, 20, W - 40, H - 40, (H - 40) / 2); g.fill();
-  // cámara de fotos dibujada (sin depender de emojis)
-  g.fillStyle = '#2b2733';
-  g.beginPath(); g.roundRect(70, 70, 120, 88, 18); g.fill();
-  g.fillRect(100, 56, 44, 20);
-  g.fillStyle = hover ? '#fff1b8' : '#ffdf85';
-  g.beginPath(); g.arc(130, 114, 28, 0, Math.PI * 2); g.fill();
-  g.fillStyle = '#2b2733';
-  g.beginPath(); g.arc(130, 114, 16, 0, Math.PI * 2); g.fill();
-  g.font = '700 84px Kanit, Mali, system-ui, sans-serif';
-  g.textBaseline = 'middle';
-  g.fillText('Foto PNG · Let me out!', 225, H / 2 + 6, W - 270);
-  fotoBtnTex.needsUpdate = true;
-}
-drawFotoBtn(false);
-const FOTO_BTN_W = 0.36;
-const fotoBtn = new THREE.Mesh(new THREE.PlaneGeometry(FOTO_BTN_W, FOTO_BTN_W * 224 / 1024),
-  new THREE.MeshBasicMaterial({ map: fotoBtnTex, transparent: true, depthTest: false, toneMapped: false }));
-fotoBtn.renderOrder = 1005; // por encima de la escultura: nunca se tapa
-fotoBtn.visible = false;
-fotoBtn.frustumCulled = false;
-const fotoUI = { yaw: null, hover: false, prev: false, until: 0, ray: new THREE.Raycaster() };
-const fotoV = new THREE.Vector3(), fotoE = new THREE.Euler(0, 0, 0, 'YXZ');
-// El botón va pegado debajo del panel de la izquierda: solo se ve cuando el panel está abierto.
-fotoBtn.position.set(0, -PANEL_H / 2 - 0.012 - FOTO_BTN_W * 224 / 1024 / 2, 0.002);
-if (!SPECTATOR) panel3d.add(fotoBtn);
-fotoBtn.visible = true;
-placeSencillo();
-// Devuelve true si el mando derecho está apuntando al botón (entonces el gatillo no esculpe).
-function fotoBtnFrame(right, trigDown) {
-  if (xr.stroking || !panel3d.visible || !right) return false;
-  const aim = right.userData.aim || right;
-  fotoUI.ray.ray.origin.setFromMatrixPosition(aim.matrixWorld);
-  fotoUI.ray.ray.direction.set(0, 0, -1).transformDirection(aim.matrixWorld);
-  const hit = fotoUI.ray.intersectObject(fotoBtn, false)[0];
-  const over = !!hit && hit.distance < 2.5;
-  if (over !== fotoUI.hover) {
-    fotoUI.hover = over;
-    drawFotoBtn(over);
-    fotoBtn.scale.setScalar(over ? 1.08 : 1);
-    if (over) sfx.play('tick', { vol: 0.8 });
-  }
-  if (!over) { fotoUI.prev = trigDown; return false; }
-  ray.visible = true;
-  ray.scale.z = hit.distance;
-  if (trigDown && !fotoUI.prev && performance.now() > fotoUI.until) {
-    fotoUI.until = performance.now() + 2000;
-    xr.gpR?.hapticActuators?.[0]?.pulse?.(0.8, 60);
-    fotoPNG();
-  }
-  fotoUI.prev = trigDown;
-  if (trigDown) xr.trigLock = true;
-  return true;
-}
-
 // ---------- Lo que ve la persona, para el espejo ----------
 // Además de cabeza y mandos, las gafas mandan el panel (posición y su imagen), la flor, el rayo,
 // los botones de cada mando y las articulaciones de las manos. Así, desde fuera se ve qué toca.
@@ -6360,7 +6265,6 @@ function trS(o) {
 function mirrorExtras() {
   const out = { fo: state.floor ? 1 : 0 };
   if (panel3d.visible && panel3d.parent) out.pn = trS(panel3d);
-  if (panel3d.visible && panel3d.parent && fotoBtn.parent === panel3d) out.fb = [...trS(fotoBtn), fotoUI.hover ? 1 : 0];
   if (ray.visible && ray.parent) {
     ray.updateMatrixWorld();
     const a = new THREE.Vector3(0, 0, -0.055).applyMatrix4(ray.matrixWorld);
@@ -6714,16 +6618,6 @@ function applyExtras(m) {
     specPanel.position.fromArray(m.pn, 0);
     specPanel.quaternion.fromArray(m.pn, 3);
     specPanel.scale.setScalar(m.pn[7] || 1);
-  }
-  // El botón de Foto PNG (debajo del panel), donde lo ve la persona (y encendido si lo está señalando).
-  fotoBtn.visible = !!m.fb;
-  if (m.fb) {
-    if (fotoBtn.parent !== scene) scene.add(fotoBtn);
-    fotoBtn.position.fromArray(m.fb, 0);
-    fotoBtn.quaternion.fromArray(m.fb, 3);
-    fotoBtn.scale.setScalar(m.fb[7] || 1);
-    const hv = !!m.fb[8];
-    if (hv !== fotoUI.hover) { fotoUI.hover = hv; drawFotoBtn(hv); }
   }
   specRay.visible = !!m.ry;
   if (m.ry) {

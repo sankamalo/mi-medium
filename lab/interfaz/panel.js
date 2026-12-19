@@ -22,6 +22,11 @@ const box = (g, x, y, w, h, r) => {
   else g.rect(x, y, w, h);
 };
 
+function deepGlass(g,y,height,h){
+  const grad=g.createLinearGradient(0,y,0,y+height);
+  for(const [x,l] of [[0,52],[.18,30],[.49,23],[.5,17],[.9,25],[1,38]])grad.addColorStop(x,tint(h,l));
+  return grad;
+}
 export class CanvasPanel {
   constructor(w, h, build) {
     this.w = w;
@@ -90,7 +95,7 @@ export class CanvasPanel {
     const sizes = {};
     this.widgets.forEach((w) => {
       if (w.type !== 'button' || !w.group) return;
-      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, kanit, t(w.label), w.size || 26, w.w - 12 - (w.dot ? 50 : 0)));
+      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, kanit, t(w.label), Math.max(26,w.size||26), w.w - 24 - (w.dot ? 50 : 0)));
     });
     let text = CERA.ink, onInk = false;
     this.widgets.forEach((w, i) => {
@@ -106,7 +111,7 @@ export class CanvasPanel {
         const str = t(w.text);
         g.fillStyle = text;
         g.textAlign = w.align || 'left';
-        const size = w.size || 26;
+        const size = w.wrap ? (w.size||26) : Math.max(25,w.size||26);
         if (w.wrap) {
           const lines = wrapLines(g, font, str, size, w.wrap);
           g.font = font(lines.size);
@@ -119,9 +124,10 @@ export class CanvasPanel {
         const on = w.active?.();
         const str = t(w.label);
         // Sin apretar lleva una sombra corta; apretado se hunde sobre ella y se pone amarillo.
-        const d = on ? 3 : 0, rad = Math.min(30, w.h / 2);
+        const d = on ? 2 : 0, rad = Math.min(20, w.h / 2);
         if (!on && !onInk) { g.fillStyle = tint(h,24,.24); box(g, w.x + 1, w.y + 4, w.w, w.h, rad); g.fill(); }
-        g.fillStyle = gel(g,w.y+d,w.h,h,on||hov||w.fill===CERA.yellow||w.aeroHue!=null);
+        const accent=w.primary || (on && w.aeroHue==null);
+        g.fillStyle = accent ? deepGlass(g,w.y,w.h,h) : gel(g,w.y+d,w.h,h,hov||w.fill===CERA.yellow||w.aeroHue!=null);
         if(w.prism){
           const rainbow=g.createLinearGradient(w.x,0,w.x+w.w,0);
           for(let k=0;k<=6;k++)rainbow.addColorStop(k/6,tint(k*60,81));
@@ -140,20 +146,20 @@ export class CanvasPanel {
           g.lineWidth = 3;
           g.stroke();
         }
-        g.fillStyle = tint(h,15);
-        const room = w.w - 12 - (w.dot ? 50 : 0);
-        g.font = kanit(w.group ? sizes[w.group] : fitSize(g, kanit, str, w.size || 26, room));
+        g.fillStyle = accent ? "#fff" : tint(h,15);
+        const room = w.w - 24 - (w.dot ? 50 : 0);
+        g.font = kanit(w.group ? sizes[w.group] : fitSize(g, kanit, str, Math.max(26,w.size||26), room));
         g.textAlign = w.dot ? 'left' : 'center';
         g.fillText(str, w.dot ? w.x + 50 : w.x + w.w / 2, w.y + d + w.h / 2 + 1);
       } else if (w.type === 'tab') {
         // Pestaña: la puesta lleva el color de su bloque y se une a él; las otras, blancas con su color al lado.
         const on = w.active?.();
-        g.fillStyle = gel(g,w.y,w.h,hue(i),on||hov,on&&w.color===CERA.ink);
-        if (on) box(g, w.x, w.y, w.w, w.h + 26, [22, 22, 0, 0]);
+        g.fillStyle = on?deepGlass(g,w.y,w.h,hue(i)):gel(g,w.y,w.h,hue(i),hov);
+        if (on) box(g,w.x,w.y,w.w,w.h,20);
         else box(g, w.x, w.y + 6, w.w, w.h - 10, 18);
         g.fill();
         if (!on) { g.fillStyle = tint(hue(i),45); g.beginPath(); g.arc(w.x + 26, w.y + w.h / 2 + 1, 11, 0, Math.PI * 2); g.fill(); }
-        g.fillStyle = on && w.color === CERA.ink ? CERA.white : CERA.ink;
+        g.fillStyle = on ? CERA.white : CERA.ink;
         const room = w.w - (on ? 24 : 64);
         g.font = kanitHead(fitSize(g, kanitHead, t(w.label), 28, room));
         g.textAlign = on ? 'center' : 'left';
@@ -171,9 +177,19 @@ export class CanvasPanel {
         const on = w.active?.();
         const cx = w.x + w.w / 2, cy = w.y + w.h / 2, r = Math.min(w.w, w.h) / 2;
         const disc = (rad, color) => { g.fillStyle = color; g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.fill(); };
-        disc(r, CERA.ink);
-        if (on) { disc(r - 5, CERA.yellow); disc(r - 13, CERA.ink); disc(r - 17, w.color); }
-        else disc(r - (hov ? 8 : 5), w.color);
+        // Borde de cristal y centro fiel al pigmento de la obra.
+        disc(r,on?tint(h,18):tint(h,37,.58));
+        disc(r-2,hov?'white':gel(g,w.y,w.h,h,on));
+        const core=r-(on?8:4);
+        disc(core,w.color);
+        const lens=g.createRadialGradient(cx,cy,core*.53,cx,cy,core);
+        lens.addColorStop(0,'#ffffff00');lens.addColorStop(.82,'#021e4526');lens.addColorStop(1,'#ffffff94');
+        disc(core,lens);
+        if(!w.plus){
+          g.fillStyle='#ffffffbc';g.beginPath();g.ellipse(cx-core*.27,cy-core*.64,core*.44,core*.135,-.38,0,Math.PI*2);g.fill();
+          if(on){g.fillStyle='#fff';g.beginPath();g.arc(cx+r*.64,cy+r*.64,10,0,Math.PI*2);g.fill();
+            g.beginPath();g.moveTo(cx+r*.64-5,cy+r*.64);g.lineTo(cx+r*.64-1,cy+r*.64+4);g.lineTo(cx+r*.64+6,cy+r*.64-5);g.lineWidth=3;g.strokeStyle=CERA.ink;g.stroke();}
+        }
         // Círculo con un +: abre la rueda de color.
         if (w.plus) {
           g.fillStyle = CERA.ink;
@@ -183,7 +199,7 @@ export class CanvasPanel {
       } else if (w.type === 'slider') {
         const v = w.get();
         g.fillStyle = text;
-        g.font = mali(25);
+        g.font = mali(w.h>=30?30:26);
         g.textAlign = 'left';
         g.fillText(t(w.label), w.x, w.y - 20);
         g.textAlign = 'right';

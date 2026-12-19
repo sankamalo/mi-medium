@@ -16,10 +16,30 @@ const RIG_ORDER = 990; // mando y mano se pintan después de la flor, encima de 
 const Y = new THREE.Vector3(0, 1, 0);
 
 const mats = new Map();
-function clay(hex) {
-  // Algo de luz propia: los primarios tienen que seguir siendo primarios en una habitación oscura.
-  if (!mats.has(hex)) mats.set(hex, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.78, emissive: hex, emissiveIntensity: 0.22 }));
+// Barniz de los mandos. Compartimos materiales para no crear objetos por fotograma.
+function enamel(m,hex){
+  const ids=[COLORS.paper,COLORS.lilac,COLORS.red,COLORS.blue,COLORS.green,COLORS.yellow,COLORS.pink,COLORS.hand,COLORS.white];
+  const i=Math.max(0,ids.indexOf(hex));
+  const l=[.93,.44,.60,.47,.77,.62,.34,.72,.98][i];
+  m.color.setHSL(hue(i)/360,.84,l,THREE.SRGBColorSpace);
+  m.emissive.copy(m.color);
+  m.emissiveIntensity=i===7?.27:.22;
+  m.roughness=i===7?.28:.18;
+  m.metalness=i===1?.32:.08;
+}
+function clay(hex){
+  if(!mats.has(hex)){
+    const m=new THREE.MeshStandardMaterial();
+    enamel(m,hex);mats.set(hex,m);
+  }
   return mats.get(hex);
+}
+export function coatPads(){
+  mats.forEach(enamel);
+  for(const mat of [OUTLINE,OUTLINE_HARD,OUTLINE_SKIN]){
+    mat.uniforms.c.value.setHSL(hue(1)/360,.8,.32);
+    mat.uniforms.w.value=.00065;
+  }
 }
 function outlineMat(width, hex = INK) {
   return new THREE.ShaderMaterial({
@@ -180,7 +200,10 @@ function buildController(handedness = 'right') {
   const shaft = piece(new THREE.CylinderGeometry(0.004, 0.0055, 0.015, 16).translate(0, 0.0075, 0), COLORS.white, null);
   const cap = piece(ellipsoid(0.0098, 0.004, 0.0098, 24, 12), COLORS.pink);
   cap.position.y = 0.0155;
-  stick.add(shaft, cap);
+  // Un aro de porcelana marca el apoyo del pulgar y sigue la inclinación del stick.
+  const rim=piece(new THREE.TorusGeometry(.008,.00072,6,32),COLORS.white,null);
+  rim.rotation.x=Math.PI/2;rim.position.y=.0179;
+  stick.add(shaft, cap,rim);
   g.add(body, band, trigger, squeeze, a, b, stick);
   return { group: g, a, b, trigger, squeeze, stick, stick0, trigger0: P_TRIGGER.clone(), squeeze0: P_SQUEEZE.clone() };
 }
@@ -411,6 +434,7 @@ function poseThumb(h, target, elbow) {
 export { surfaceNets };
 
 export function createControllerRig(handedness) {
+  coatPads();
   const group = new THREE.Group();
   const inner = new THREE.Group();
   if (handedness === 'left') inner.scale.x = -1;
@@ -451,6 +475,9 @@ export function createControllerRig(handedness) {
   skin.bind(skel);
   line.bind(skel, skin.bindMatrix);
   inner.add(skin, line);
+  const cuff=piece(new THREE.TorusGeometry(.0196,.0028,10,36),COLORS.lilac,null);
+  cuff.position.fromArray(WRIST.b);cuff.position.y-=.008;
+  cuff.rotation.x=Math.PI/2;inner.add(cuff);
   // Ya modelada: los dedos vuelven a su sitio sobre el mando.
   hand.fingers.forEach((f) => f.base.rotation.set(0, f.def.tilt * DEG, 0));
 

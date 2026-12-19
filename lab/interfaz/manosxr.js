@@ -1,3 +1,4 @@
+import {hue} from './aero.js';
 // Modo manos (gafas, sin mandos): cada mano hace de «mando virtual». Un dedo, una cosa:
 //   DERECHA   pulgar + índice (o + anular) = dibujar / pulsar → buttons[0]
 //             pulgar + corazón             = agarrar          → buttons[1]
@@ -34,6 +35,15 @@ for (const f in FINGER_COLORS) { TOP_MAT[f] = FINGER_MAT[f].clone(); TOP_MAT[f].
 const CLAY_TOP = CLAY.clone();
 CLAY_TOP.depthTest = false;
 const OFF_MAT = new THREE.MeshStandardMaterial({ color: 0x6d6876, roughness: 0.9, depthTest: false });
+// Conserva el código de colores de las puntas para las indicaciones del tutorial.
+export function coatHands(){
+  for(const m of [CLAY,CLAY_TOP]){
+    m.color.setHSL(hue(7)/360,.83,.73,THREE.SRGBColorSpace);
+    m.emissive.copy(m.color);m.emissiveIntensity=.24;m.roughness=.24;m.metalness=.08;
+  }
+  for(const m of [...Object.values(FINGER_MAT),...Object.values(TOP_MAT)])m.roughness=.21;
+}
+coatHands();
 const fingerOf = (name) => FINGERS.find((f) => name.startsWith(f) && !name.endsWith('metacarpal'));
 // El recorrido marca aquí los dedos que tocan en cada paso: { left: ['thumb', 'index-finger'], right: [...] }.
 export const handGlow = { left: null, right: null };

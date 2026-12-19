@@ -135,3 +135,4 @@ self.addEventListener('fetch',event=>{
   })());
 });
 // Lab · mano dominante v1
+// Panel integrado, mandos y manos esmaltados

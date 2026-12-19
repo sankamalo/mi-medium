@@ -157,7 +157,7 @@
     <h1><i></i>PLASTILINA <b>LAB</b></h1>
     <div id="aeroRow" role="group" aria-label="Tema Aero"><button id="aero0" aria-label="Agua" title="Agua" style="--tone:195"></button><button id="aero1" aria-label="Rojo" title="Rojo" style="--tone:355"></button><button id="aero2" aria-label="Lima" title="Lima" style="--tone:94"></button><button id="aero3" aria-label="Mandarina" title="Mandarina" style="--tone:27"></button><button id="aero4" aria-label="Lavanda" title="Lavanda" style="--tone:263"></button><button id="aero5" aria-label="Rosa" title="Rosa" style="--tone:325"></button><button id="aero6" aria-label="Turquesa" title="Turquesa" style="--tone:168"></button><button id="aero7" aria-label="Multicolor" title="Multicolor" style="--tone:195"></button></div>
     <div id="labNet"><button id="labLink"><span id="labConnection">Mac</span> ›</button><span id="labOffline">En línea</span></div>
-    <div class="row"><button id="labSave">Guardar</button><button id="labSend">A Blender ↗</button></div>
+    <div class="row"><button id="labSave">Guardar</button><button id="btnFoto" title="Foto del modelo desde donde lo miras, sin fondo y recortada (PNG)">Foto PNG</button><button id="labSend">A Blender ↗</button></div>
     <div class="row">
       <button id="btnAR" class="primary" disabled>Gafas: AR (sin fondo)</button>
       <button id="btnVR" disabled>Gafas: VR</button>
@@ -173,6 +173,7 @@
   <div class="blk blue">
     <div id="tool">Añadir</div>
     <div id="info"></div>
+    <div id="levelBar"><button id="lessRes" aria-label="Bajar nivel">−</button><strong id="brushLevel"></strong><button id="moreRes" aria-label="Subir nivel">+</button></div>
     <label>Tamaño <input id="size" type="range" min="0" max="1" step="0.002" /></label>
     <label>Fuerza <input id="strength" type="range" min="0.05" max="1" step="0.05" /></label>
     <div class="sec">Lo que más usas</div>
@@ -315,7 +316,7 @@
     <label><span>Quads al exportar</span> <input type="range" id="exportQuads" min="0" max="1" step="0.01" value="0"> <span id="exportQuadsVal"></span></label>
     <div class="row">
       <button id="btnShare" title="Mandar el modelo por WhatsApp, correo…">Compartir (WhatsApp…)</button>
-      <button id="btnFoto" title="Foto del modelo desde donde lo miras, sin fondo y recortada (PNG)">Foto PNG</button>
+
     </div>
     <div class="sec">Fondo</div>
     <div class="row" id="bgRow"></div>

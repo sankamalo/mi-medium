@@ -33,10 +33,10 @@ export function pearl(g,x,y,r,h,opacity=1){
 }
 export function water(g,w,h,dark){
   const a=g.createLinearGradient(0,w.y,0,w.y+w.h);
-  for(const [t,l] of [[0,96],[.35,84],[.78,94],[1,74]])a.addColorStop(t,tint(h,dark?l-60:l,.90));
+  for(const [t,l] of [[0,96],[.35,84],[.78,94],[1,74]])a.addColorStop(t,tint(h,dark?l-69:l,dark?.98:.74));
   g.save();g.clip();g.fillStyle=a;g.fillRect(w.x,w.y,w.w,w.h);
   g.translate(w.x,w.y);
-  for(let i=0;i<3;i++){
+  for(let i=0;i<(dark?0:3);i++){
     g.fillStyle='#ffffff28';g.beginPath();g.moveTo(0,w.h*(.45+i*.08));
     g.bezierCurveTo(w.w*.46,w.h*1.1,w.w*.7,w.h*(.38+i*.12),w.w,w.h*.32);
     g.lineTo(w.w,0);g.lineTo(0,0);g.fill();

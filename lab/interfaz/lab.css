@@ -35,3 +35,15 @@ body,button,summary,select{font-family:"Segoe UI","Trebuchet MS",Kanit,"Noto San
 #volverVR{animation:none}
 #hud .blk:not(:first-child) .sec{color:var(--ink)}
 #hud #labLink{color:var(--ink)}
+#hud{width:min(390px,calc(100vw - 24px));gap:12px;--btn:600 16px/1.16 "Segoe UI","Trebuchet MS",Kanit,sans-serif}
+#hud .blk{padding:16px;font-size:16px}
+#hud .row{gap:12px;margin-top:14px}
+#hud button:not(.swatch):not([id^=aero]){min-height:44px;border-radius:15px}
+#hud #levelBar{display:grid;grid-template-columns:58px 1fr 58px;align-items:center;text-align:center;padding:8px;gap:12px;background:#ffffff8a;border-radius:20px;margin:14px 0}
+#hud #levelBar button{font-size:24px}
+#brushLevel{font-size:19px}
+#hud #swatches{gap:10px}
+#hud button.swatch{border:2px solid #fff9;box-shadow:inset 0 2px 6px #ffffff89,inset 0 -3px 5px #00234c58,0 2px 4px #0039554d}
+#hud button.swatch.on{outline:3px solid var(--ink);outline-offset:1px}
+#hud .sec,#hud .fold summary,#hud #info{font-size:15px}
+#hud .fold summary{padding:8px 0}
