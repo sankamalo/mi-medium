@@ -254,7 +254,7 @@ export class CanvasPanel {
     });
     let text = CERA.ink, onInk = false;
     this.widgets.forEach((w, i) => {
-      const hov = i === this.hover, seed = Math.round(w.x) * 7 + Math.round(w.y) * 13;
+      const hov = !this.hoverOverlay && i === this.hover, seed = Math.round(w.x) * 7 + Math.round(w.y) * 13;
       if (w.type === 'block') {
         box(g, w.x, w.y, w.w, w.h, 26, seed, 2.2);
         crayonFill(g, w.color, seed, w.color === CERA.ink ? 0.7 : 1);

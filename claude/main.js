@@ -4800,6 +4800,26 @@ const panel3d = new THREE.Mesh(
   new THREE.PlaneGeometry(PANEL_W + 2 * PAD_W, PANEL_H + 2 * PAD_H),
   new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }),
 );
+// Resaltado del botón apuntado: una pieza aparte que solo se mueve. Repintar el panel entero
+// (cera + subirlo a la tarjeta gráfica) en cada botón que cruza el rayo daba tirones en las gafas.
+panel.hoverOverlay = true;
+const hoverQuad = (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,240,170,0.38)'; g.strokeStyle = 'rgba(255,214,77,1)'; g.lineWidth = 12;
+  g.beginPath(); g.roundRect(8, 8, 112, 112, 30); g.fill(); g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+  m.visible = false; m.renderOrder = 2; panel3d.add(m);
+  return m;
+})();
+function placeHoverQuad() {
+  const w = panel.hover >= 0 ? panel.widgets[panel.hover] : null;
+  if (!w || w.type === 'label' || !(w.w > 0 && w.h > 0)) { hoverQuad.visible = false; return; }
+  hoverQuad.visible = true;
+  hoverQuad.position.set(((w.x + w.w / 2) / CW - 0.5) * PANEL_W, (0.5 - (w.y + w.h / 2) / CH) * PANEL_H, 0.0015);
+  hoverQuad.scale.set((w.w + 10) / CW * PANEL_W, (w.h + 10) / CH * PANEL_H, 1);
+}
 // En la mano: tumbado como una tablilla, justo después de la punta del mando y un poco hacia tu centro.
 function panelToHand(left) {
   left.add(panel3d);
@@ -5627,6 +5647,7 @@ function changeLang(l) {
 function drawPanel() {
   panel.draw();
   panelTex.needsUpdate = true;
+  placeHoverQuad();
   if (!SPECTATOR) sendPanelImage();
 }
 
@@ -6016,7 +6037,7 @@ function xrFrame(dt) {
       ray.visible = true;
       ray.scale.z = wheelHit.distance;
       wheelPointer(wheelHit.uv, trigDown);
-      if (panel.pointer(null, null, trigDown)) drawPanel();
+      if (panel.pointer(null, null, trigDown)) { if (panel.drag || trigDown) drawPanel(); else placeHoverQuad(); }
       xr.trigPrev = trigDown;
       if (trigDown) xr.trigLock = true; // lo que se pulsa en el panel no acaba esculpiendo
       return;
@@ -6029,8 +6050,12 @@ function xrFrame(dt) {
       ray.scale.z = hit.distance;
       // Arrastrando un deslizador, el panel se redibuja como mucho 20 veces por segundo (subirlo a la
       // tarjeta gráfica es lo caro); al soltar, se dibuja seguro el valor final.
-      const was = panel.drag;
-      if (panel.pointer(hit.uv.x * (CW + 2 * PANEL_PAD) - PANEL_PAD, (1 - hit.uv.y) * (CH + 2 * PANEL_PAD) - PANEL_PAD, trigDown)) xr.panelDirty = true;
+      const was = panel.drag, hv = panel.hover;
+      if (panel.pointer(hit.uv.x * (CW + 2 * PANEL_PAD) - PANEL_PAD, (1 - hit.uv.y) * (CH + 2 * PANEL_PAD) - PANEL_PAD, trigDown)) {
+        // Solo ha cambiado el botón apuntado: se mueve el resaltado, sin repintar.
+        if (!trigDown && !panel.drag && !was && hv !== panel.hover) placeHoverQuad();
+        else xr.panelDirty = true;
+      }
       if (xr.panelDirty && (!panel.drag || performance.now() - (xr.panelDrawn || 0) > 50 || was !== panel.drag)) {
         xr.panelDirty = false;
         xr.panelDrawn = performance.now();
@@ -6046,7 +6071,7 @@ function xrFrame(dt) {
       if (trigDown) xr.trigLock = true; // lo que se pulsa en el panel no acaba esculpiendo
       return;
     }
-    if (panel.pointer(null, null, trigDown)) drawPanel();
+    if (panel.pointer(null, null, trigDown)) { if (panel.drag || trigDown) drawPanel(); else placeHoverQuad(); }
   }
 
   // La flor: clic en el stick derecho (o mantener A/B). Eliges con el stick o moviendo la mano.
@@ -7834,5 +7859,5 @@ if (!SPECTATOR) {
 buildFavRow();
 updateHud();
 applyTema(tema, false);
-window.__miMedium = { get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { hoverQuad, placeHoverQuad, get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };
