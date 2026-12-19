@@ -169,7 +169,8 @@ export function meshRegion(grid, c0x, c0y, c0z, S, base = [207, 198, 187]) {
 }
 
 // Lo que necesita un ayudante para mallar un trozo: solo los ladrillos que toca, copiados.
-export function packChunk(grid, c0x, c0y, c0z, S) {
+// alloc(Tipo, n): de dónde sacar los arrays grandes (los ayudantes los devuelven y se reutilizan: sin basura).
+export function packChunk(grid, c0x, c0y, c0z, S, alloc = (T, k) => new T(k)) {
   const { n, nb, bricks, colors, fill } = grid;
   const c0 = [c0x, c0y, c0z], b0 = [0, 0, 0];
   let w = 1;
@@ -189,7 +190,7 @@ export function packChunk(grid, c0x, c0y, c0z, S) {
     if (bricks[bi]) { at[i] = nd++; list.push(i, bi); }
     if (colors[bi]) cat[i] = nc++;
   }
-  const data = new Float32Array(nd * 512), cdata = new Uint8Array(nc * 2048);
+  const data = alloc(Float32Array, nd * 512), cdata = alloc(Uint8Array, nc * 2048);
   for (let k = 0; k < list.length; k += 2) data.set(bricks[list[k + 1]], at[list[k]] * 512);
   for (let z = 0; z < w; z++) for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
     const i = x + w * (y + w * z);

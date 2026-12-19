@@ -7,6 +7,8 @@ self.onmessage = (e) => {
   const g = unpackChunk(pack);
   const [x, y, z, S] = pack.c;
   const m = meshRegion(g, x, y, z, S, base);
-  if (!m) return self.postMessage({ id, m: null });
-  self.postMessage({ id, m }, [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.ids.buffer, m.quads.buffer]);
+  // Los ladrillos que nos prestaron vuelven a casa para reutilizarlos.
+  const back = [pack.data.buffer, pack.cdata.buffer];
+  if (!m) return self.postMessage({ id, m: null, back }, back);
+  self.postMessage({ id, m, back }, [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.ids.buffer, m.quads.buffer, ...back]);
 };

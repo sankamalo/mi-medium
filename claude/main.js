@@ -42,6 +42,19 @@ const meshPool = (() => {
   const ws = [], jobs = new Map();
   let seq = 0;
   const pool = { ok: true, size: N, get busy() { return jobs.size; } };
+  // Memoria que va y vuelve de los ayudantes, por tamaños (potencias de 2): así no se genera basura
+  // y no hay parones del recolector cada pocos segundos mientras esculpes.
+  const free = new Map();
+  pool.alloc = (T, k) => {
+    const bytes = Math.max(64, 2 ** Math.ceil(Math.log2(Math.max(1, k * T.BYTES_PER_ELEMENT))));
+    const list = free.get(bytes);
+    return new T(list?.length ? list.pop() : new ArrayBuffer(bytes), 0, k);
+  };
+  const giveBack = (buf) => {
+    if (!buf?.byteLength) return;
+    const list = free.get(buf.byteLength) || free.set(buf.byteLength, []).get(buf.byteLength);
+    if (list.length < 24) list.push(buf);
+  };
   const caido = (e) => {
     if (!pool.ok) return;
     console.warn('Ayudantes de mallado apagados:', e?.message || e);
@@ -54,6 +67,7 @@ const meshPool = (() => {
       const w = new Worker(new URL('./mallador.js', import.meta.url), { type: 'module' });
       w.busy = 0;
       w.onmessage = (e) => {
+        e.data.back?.forEach(giveBack);
         const done = jobs.get(e.data.id);
         jobs.delete(e.data.id);
         w.busy--;
@@ -670,7 +684,7 @@ class Layer {
           this.landChunk(f, ci, tok, ep, null);
         } else {
           f.pending.set(ci, tok);
-          meshPool.run(packChunk(g, x0, y0, z0, CHUNK), base, (m) => this.landChunk(f, ci, tok, ep, m));
+          meshPool.run(packChunk(g, x0, y0, z0, CHUNK, meshPool.alloc), base, (m) => this.landChunk(f, ci, tok, ep, m));
         }
         if (performance.now() - t0 > budgetMs) break;
         continue;
@@ -5978,7 +5992,15 @@ function xrFrame(dt) {
     if (hit) {
       ray.visible = true;
       ray.scale.z = hit.distance;
-      if (panel.pointer(hit.uv.x * (CW + 2 * PANEL_PAD) - PANEL_PAD, (1 - hit.uv.y) * (CH + 2 * PANEL_PAD) - PANEL_PAD, trigDown)) drawPanel();
+      // Arrastrando un deslizador, el panel se redibuja como mucho 20 veces por segundo (subirlo a la
+      // tarjeta gráfica es lo caro); al soltar, se dibuja seguro el valor final.
+      const was = panel.drag;
+      if (panel.pointer(hit.uv.x * (CW + 2 * PANEL_PAD) - PANEL_PAD, (1 - hit.uv.y) * (CH + 2 * PANEL_PAD) - PANEL_PAD, trigDown)) xr.panelDirty = true;
+      if (xr.panelDirty && (!panel.drag || performance.now() - (xr.panelDrawn || 0) > 50 || was !== panel.drag)) {
+        xr.panelDirty = false;
+        xr.panelDrawn = performance.now();
+        drawPanel();
+      }
       // Apuntando a la columna de las capas, el stick derecho sube y baja por la lista.
       xr.layerFlick = Math.max(0, (xr.layerFlick || 0) - dt);
       if (hit.uv.x > 0.5 && panelTab[1] === 'color' && panelPage === 'main' && Math.abs(ay) > 0.5 && !xr.layerFlick) {
@@ -7206,7 +7228,8 @@ async function autosave() {
   // En VR: tras 2,5 s sin tocar, o como mucho cada 20 s aunque se esté trabajando sin parar.
   const quieto = performance.now() - lastEdit >= (renderer.xr.isPresenting ? 2500 : 6000);
   const viejo = renderer.xr.isPresenting && performance.now() - ultimoGuardado > 20000;
-  if (sculpting || moveOp.L || layers.some((L) => L.busy) || !(quieto || viejo)) return;
+  // Nunca a mitad de un trazo (también en las gafas): guardar en medio da un tirón.
+  if (sculpting || xr.stroking || moveOp.L || layers.some((L) => L.busy) || !(quieto || viejo)) return;
   const sig = sceneSig();
   if (sig === savedSig) return;
   try {
