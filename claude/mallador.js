@@ -10,5 +10,5 @@ self.onmessage = (e) => {
   // Los ladrillos que nos prestaron vuelven a casa para reutilizarlos.
   const back = [pack.data.buffer, pack.cdata.buffer];
   if (!m) return self.postMessage({ id, m: null, back }, back);
-  self.postMessage({ id, m, back }, [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.ids.buffer, m.quads.buffer, ...back]);
+  self.postMessage({ id, m, back }, [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.lin.buffer, m.ids.buffer, m.quads.buffer, m.index.buffer, ...back]);
 };

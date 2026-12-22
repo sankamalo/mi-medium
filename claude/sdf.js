@@ -301,6 +301,18 @@ export class SDFGrid {
     if (fx < 0 || fy < 0 || fz < 0 || fx > s || fy > s || fz > s) return this.band;
     const x = Math.min(fx | 0, n - 2), y = Math.min(fy | 0, n - 2), z = Math.min(fz | 0, n - 2);
     const tx = fx - x, ty = fy - y, tz = fz - z;
+    // Casi siempre las 8 muestras están en el mismo ladrillo: se leen de una vez.
+    const lx = x & 7, ly = y & 7, lz = z & 7;
+    if (lx < 7 && ly < 7 && lz < 7) {
+      const bi = (x >> 3) + this.nb * ((y >> 3) + this.nb * (z >> 3));
+      const s = this.view ? this.view.get(bi) : null, b = s ? s.d : this.bricks[bi];
+      if (!b) return (s ? s.f : this.fill[bi]) * this.band;
+      const i = lx | (ly << 3) | (lz << 6);
+      const a0 = b[i] + (b[i + 1] - b[i]) * tx, a1 = b[i + 8] + (b[i + 9] - b[i + 8]) * tx;
+      const a2 = b[i + 64] + (b[i + 65] - b[i + 64]) * tx, a3 = b[i + 72] + (b[i + 73] - b[i + 72]) * tx;
+      const e0 = a0 + (a1 - a0) * ty, e1 = a2 + (a3 - a2) * ty;
+      return e0 + (e1 - e0) * tz;
+    }
     const g = (a, b, c) => this.get(a, b, c);
     const c00 = g(x, y, z) + (g(x + 1, y, z) - g(x, y, z)) * tx;
     const c10 = g(x, y + 1, z) + (g(x + 1, y + 1, z) - g(x, y + 1, z)) * tx;
@@ -357,7 +369,7 @@ export class SDFGrid {
         if (!old.regionUniform(lo(bx), lo(by), lo(bz), hi(bx), hi(by), hi(bz))) return 0;
         return old.fill[(lo(bx) >> 3) + old.nb * ((lo(by) >> 3) + old.nb * (lo(bz) >> 3))];
       },
-      (x, y, z) => old.sampleColor(x, y, z),
+      old.colors.some(Boolean) ? (x, y, z) => old.sampleColor(x, y, z) : null, // sin pintar, nada que buscar
     );
   }
 
@@ -610,13 +622,15 @@ export class SDFGrid {
     }
     // Lectura trilineal de la copia (en vóxeles relativos a lo).
     const srcAt = (fx, fy, fz) => {
-      fx = Math.max(0, Math.min(sx - 1.001, fx)); fy = Math.max(0, Math.min(sy - 1.001, fy)); fz = Math.max(0, Math.min(sz - 1.001, fz));
-      const x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz);
-      const tx = fx - x0, ty = fy - y0, tz = fz - z0;
-      const j = x0 + sx * (y0 + sy * z0), X = 1, Y = sx, Z = sx * sy;
-      const l = (u, v, t) => u + (v - u) * t;
-      return l(l(l(src[j], src[j + X], tx), l(src[j + Y], src[j + X + Y], tx), ty),
-        l(l(src[j + Z], src[j + X + Z], tx), l(src[j + Y + Z], src[j + X + Y + Z], tx), ty), tz);
+      if (fx > sx - 1.001) fx = sx - 1.001; if (fx < 0) fx = 0;
+      if (fy > sy - 1.001) fy = sy - 1.001; if (fy < 0) fy = 0;
+      if (fz > sz - 1.001) fz = sz - 1.001; if (fz < 0) fz = 0;
+      const x0 = fx | 0, y0 = fy | 0, z0 = fz | 0, tx = fx - x0, ty = fy - y0, tz = fz - z0;
+      const j = x0 + sx * (y0 + sy * z0), Z = sx * sy, j2 = j + sx, j3 = j + Z, j4 = j3 + sx;
+      const a0 = src[j] + (src[j + 1] - src[j]) * tx, a1 = src[j2] + (src[j2 + 1] - src[j2]) * tx;
+      const a2 = src[j3] + (src[j3 + 1] - src[j3]) * tx, a3 = src[j4] + (src[j4 + 1] - src[j4]) * tx;
+      const e0 = a0 + (a1 - a0) * ty, e1 = a2 + (a3 - a2) * ty;
+      return e0 + (e1 - e0) * tz;
     };
     const gdx = b[0] - a[0], gdy = b[1] - a[1], gdz = b[2] - a[2];
     const glen = Math.hypot(gdx, gdy, gdz);
@@ -626,6 +640,12 @@ export class SDFGrid {
     const touched = [];
     // Hasta dónde puede cambiar algo cada herramienta (más allá, el vóxel se queda como está).
     const lim = op === 'add' || op === 'remove' ? reach + band : op === 'grab' ? Infinity : r + amp;
+    // Lo de cada vóxel va escrito a pelo (sin llamadas): son cientos de miles por imagen.
+    const solid = op === 'add' || op === 'remove', isGrab = op === 'grab', plain = solid && !shape && !tex;
+    const lim2 = lim * lim, r2 = r * r, iab2 = ab2 > 0 ? 1 / ab2 : 0, edgeN = n - 1;
+    // Más allá de r estas herramientas no hacen nada (su fuerza es 0): ni se miran.
+    const cut2 = solid ? lim2 : Math.min(lim2, r2);
+    const inkR = rgb ? rgb[0] : 0, inkG = rgb ? rgb[1] : 0, inkB = rgb ? rgb[2] : 0;
     const rb = B * 0.87 * h;
 
     for (let bz = lo[2] >> 3; bz <= hi[2] >> 3; bz++)
@@ -666,14 +686,40 @@ export class SDFGrid {
             for (let y = y0; y <= y1; y++) {
               const py = o + y * h;
               for (let x = x0; x <= x1; x++) {
-                const px = o + x * h;
-                // Arrastrar solo mueve lo que está a menos de r de la mano.
-                if (op === 'grab') { const qx = px - a[0], qy = py - a[1], qz = pz - a[2]; if (qx * qx + qy * qy + qz * qz >= r * r) continue; }
-                const dist = segDist(px, py, pz);
-                if (dist > lim) continue;
-                const w = falloff(dist / r);
+                const px = o + x * h, qx = px - a[0], qy = py - a[1], qz = pz - a[2];
+                let dist = 0, w = 0;
+                if (isGrab) {
+                  // Arrastrar solo mueve lo que está a menos de r de la mano.
+                  if (qx * qx + qy * qy + qz * qz >= r2) continue;
+                } else {
+                  let t = (qx * abx + qy * aby + qz * abz) * iab2;
+                  t = t < 0 ? 0 : t > 1 ? 1 : t;
+                  const ex = qx - abx * t, ey = qy - aby * t, ez = qz - abz * t, d2 = ex * ex + ey * ey + ez * ez;
+                  if (d2 > cut2) continue;
+                  dist = Math.sqrt(d2);
+                  if (!solid) w = falloff(dist / r);
+                }
                 const li = (x & 7) | ((y & 7) << 3) | ((z & 7) << 6);
                 let d = bk[li];
+                if (plain) {
+                  // La bola de siempre, con diferencia lo más usado.
+                  let s = dist - r;
+                  if (op === 'add') {
+                    if (s >= d) continue;
+                    if (rgb && s < band) {
+                      if (!cb) cb = colors[bi] = new Uint8Array(B3 * 4);
+                      const j = li * 4;
+                      cb[j] = inkR; cb[j + 1] = inkG; cb[j + 2] = inkB; cb[j + 3] = 255;
+                    }
+                  } else {
+                    s = -s;
+                    if (s <= d) continue;
+                  }
+                  if (s > band) s = band; else if (s < -band) s = -band;
+                  if ((x === 0 || y === 0 || z === 0 || x === edgeN || y === edgeN || z === edgeN) && s < h * 0.5) s = h * 0.5;
+                  bk[li] = s;
+                  continue;
+                }
                 switch (op) {
                   case 'add': {
                     let s = shape ? shapeDist(px, py, pz) : dist - r;
@@ -730,7 +776,7 @@ export class SDFGrid {
                   case 'grab': {
                     // Cada punto toma el barro de donde venía: x - w·delta (caída alrededor de a).
                     // Con meseta: el centro del pincel viaja entero con la mano (un tentáculo grueso, no un pincho).
-                    const wg = puff(Math.hypot(px - a[0], py - a[1], pz - a[2]) / r);
+                    const wg = puff(Math.sqrt(qx * qx + qy * qy + qz * qz) / r);
                     if (wg > 0) {
                       const fx = x - lo[0] - (wg * gdx) / h, fy = y - lo[1] - (wg * gdy) / h, fz = z - lo[2] - (wg * gdz) / h;
                       d = srcAt(fx, fy, fz);
@@ -846,9 +892,10 @@ export class SDFGrid {
     const idx = [], cidx = [];
     this.bricks.forEach((b, i) => b && idx.push(i));
     this.colors.forEach((c, i) => c && cidx.push(i));
-    const parts = [this.fill.slice().buffer];
-    for (const i of idx) parts.push(this.bricks[i].slice().buffer);
-    for (const i of cidx) parts.push(this.colors[i].slice().buffer);
+    // Sin copiar: pack() ya hace la copia al juntarlo todo (hay que empaquetarlo antes de seguir esculpiendo).
+    const parts = [this.fill];
+    for (const i of idx) parts.push(this.bricks[i]);
+    for (const i of cidx) parts.push(this.colors[i]);
     return { meta: { n: this.n, h: this.h, o: this.o, idx, cidx }, parts };
   }
 

@@ -54,3 +54,12 @@ export const idbGet = (key) => tx('readonly', (s) => s.get(key));
 export const idbSet = (key, value) => tx('readwrite', (s) => s.put(value, key));
 export const idbDel = (key) => tx('readwrite', (s) => s.delete(key));
 export const idbKeys = () => tx('readonly', (s) => s.getAllKeys());
+// Varias cosas a la vez, todas o ninguna: si se corta a medias, queda entero lo de antes.
+// reloj: si lo guardado con esa llave es más nuevo que lo que traemos, no se pisa.
+export const idbSetAll = (pairs, reloj = null) => tx('readwrite', (s) => {
+  const put = () => { for (const [k, v] of pairs) s.put(v, k); };
+  const mine = reloj && pairs.find(([k]) => k === reloj)?.[1];
+  if (!mine) return put();
+  const r = s.get(reloj);
+  r.onsuccess = () => { if (!(r.result > mine)) put(); };
+});

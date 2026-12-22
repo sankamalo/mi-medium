@@ -159,12 +159,34 @@ export function meshRegion(grid, c0x, c0y, c0z, S, base = [207, 198, 187]) {
             }
       }
   if (!nq) return null;
+  return listo(nv, nq, S, n);
+}
+
+// sRGB en bytes -> lineal en bytes (three.js los normaliza).
+const LIN8 = new Uint8Array(256).map((_, i) => {
+  const c = i / 255;
+  return Math.round(255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+});
+// Deja el trozo listo para la tarjeta gráfica, en lo mínimo que ocupa: normales y colores en pocos
+// bytes y triángulos de 16 bits. Lo hacen los ayudantes: al hilo que dibuja solo le queda colgarlo.
+// normals: Int16 x4 (÷32767) · colors: sRGB 0-255 x3 · lin: lineal 0-255 x4 · ball: [x, y, z, radio]
+function listo(nv, nq, S, n) {
+  const normals = new Int16Array(nv * 4), colors = new Uint8Array(nv * 3), lin = new Uint8Array(nv * 4);
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0, a = 0, b = 0; i < nv; i++, a += 3, b += 4) {
+    normals[b] = Math.round(Nn[a] * 32767); normals[b + 1] = Math.round(Nn[a + 1] * 32767); normals[b + 2] = Math.round(Nn[a + 2] * 32767);
+    for (let k = 0; k < 3; k++) { const c = Math.round(Cc[a + k] * 255), v = c < 0 ? 0 : c > 255 ? 255 : c; colors[a + k] = v; lin[b + k] = LIN8[v]; }
+    lin[b + 3] = 255;
+    const x = P[a], y = P[a + 1], z = P[a + 2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  const small = nv < 65536, quads = small ? new Uint16Array(nq) : new Uint32Array(nq);
+  for (let i = 0; i < nq; i++) quads[i] = Q[i];
   return {
-    positions: P.slice(0, nv * 3),
-    normals: Nn.slice(0, nv * 3),
-    colors: Cc.slice(0, nv * 3),
-    ids: I.slice(0, nv),
-    quads: Q.slice(0, nq),
+    positions: P.slice(0, nv * 3), normals, colors, lin, ids: I.slice(0, nv), quads, index: quadsToTris(quads), S, n,
+    ball: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2],
   };
 }
 
@@ -210,110 +232,8 @@ export function unpackChunk(p) {
   return { n: p.n, h: p.h, o: p.o, band: p.band, sub: p.sub, bricks, colors, fill: p.f };
 }
 
-// La versión anterior (más lenta), para comparar en pruebas/bench.html.
-let scratch = new Float32Array(0);
-let cscratch = new Uint8Array(0);
-
-// base = color base de la capa [r,g,b] 0-255. Devuelve colores por vértice en sRGB 0-1.
-export function meshRegionOld(grid, c0x, c0y, c0z, S, base = [207, 198, 187]) {
-  const { n, h, o: g0 } = grid;
-  // Muestras necesarias: celdas [c0-1, c0+S) => muestras [c0-1, c0+S].
-  const ox = Math.max(c0x - 1, 0), oy = Math.max(c0y - 1, 0), oz = Math.max(c0z - 1, 0);
-  const mx = Math.min(c0x + S, n - 1), my = Math.min(c0y + S, n - 1), mz = Math.min(c0z + S, n - 1);
-  if (mx <= ox || my <= oy || mz <= oz) return null;
-  if (grid.regionUniform(ox, oy, oz, mx, my, mz)) return null;
-  const sx = mx - ox + 1, sy = my - oy + 1, sz = mz - oz + 1;
-  if (scratch.length < sx * sy * sz) {
-    scratch = new Float32Array(sx * sy * sz);
-    cscratch = new Uint8Array(sx * sy * sz * 4);
-  }
-  const data = scratch, cdata = cscratch;
-  grid.copyRegion(ox, oy, oz, sx, sy, sz, data, cdata);
-  const sxy = sx * sy;
-  const CO = [0, 1, sx, sx + 1, sxy, sxy + 1, sxy + sx, sxy + sx + 1];
-
-  // Celdas locales: [0, sx-1) etc.
-  const cx = sx - 1, cy = sy - 1, cz = sz - 1;
-  const vmap = new Int32Array(cx * cy * cz).fill(-1);
-  const pos = [], nor = [], ids = [], col = [];
-  const hEps = h * 0.05;
-  const v = new Float32Array(8);
-
-  for (let z = 0; z < cz; z++)
-    for (let y = 0; y < cy; y++)
-      for (let x = 0; x < cx; x++) {
-        const i0 = x + sx * y + sxy * z;
-        v[0] = data[i0]; v[1] = data[i0 + 1];
-        v[2] = data[i0 + sx]; v[3] = data[i0 + sx + 1];
-        v[4] = data[i0 + sxy]; v[5] = data[i0 + sxy + 1];
-        v[6] = data[i0 + sxy + sx]; v[7] = data[i0 + sxy + sx + 1];
-        let mask = 0;
-        for (let k = 0; k < 8; k++) if (v[k] < 0) mask |= 1 << k;
-        if (mask === 0 || mask === 255) continue;
-
-        let ax = 0, ay = 0, az = 0, cnt = 0;
-        for (let e = 0; e < 12; e++) {
-          const a = CORNER_EDGES[e][0], b = CORNER_EDGES[e][1];
-          const va = v[a], vb = v[b];
-          if ((va < 0) === (vb < 0)) continue;
-          const t = va / (va - vb);
-          ax += (a & 1) + ((b & 1) - (a & 1)) * t;
-          ay += ((a >> 1) & 1) + (((b >> 1) & 1) - ((a >> 1) & 1)) * t;
-          az += ((a >> 2) & 1) + (((b >> 2) & 1) - ((a >> 2) & 1)) * t;
-          cnt++;
-        }
-        const gx = x + ox, gy = y + oy, gz = z + oz;
-        pos.push(g0 + (gx + ax / cnt) * h, g0 + (gy + ay / cnt) * h, g0 + (gz + az / cnt) * h);
-        const nx = v[1] - v[0] + v[3] - v[2] + v[5] - v[4] + v[7] - v[6];
-        const ny = v[2] - v[0] + v[3] - v[1] + v[6] - v[4] + v[7] - v[5];
-        const nz = v[4] - v[0] + v[5] - v[1] + v[6] - v[2] + v[7] - v[3];
-        const l = Math.hypot(nx, ny, nz) || 1;
-        nor.push(nx / l, ny / l, nz / l);
-        // Color: mezcla de las 8 esquinas, pesando más las que están pegadas a la superficie.
-        let cr = 0, cg = 0, cb = 0, cw = 0;
-        for (let k = 0; k < 8; k++) {
-          const j = (i0 + CO[k]) * 4;
-          const wgt = 1 / (Math.abs(v[k]) + hEps);
-          if (cdata[j + 3]) { cr += cdata[j] * wgt; cg += cdata[j + 1] * wgt; cb += cdata[j + 2] * wgt; }
-          else { cr += base[0] * wgt; cg += base[1] * wgt; cb += base[2] * wgt; }
-          cw += wgt;
-        }
-        col.push(cr / cw / 255, cg / cw / 255, cb / cw / 255);
-        ids.push(gx + n * (gy + n * gz));
-        vmap[x + cx * (y + cy * z)] = ids.length - 1;
-      }
-
-  const V = (x, y, z) => vmap[x - ox + cx * (y - oy + cy * (z - oz))];
-  const quads = [];
-  const quad = (a, b, c, d, out) => (out ? quads.push(a, b, c, d) : quads.push(a, d, c, b));
-  const D = (x, y, z) => data[x - ox + sx * (y - oy) + sxy * (z - oz)];
-
-  const ex = Math.min(c0x + S, n - 1), ey = Math.min(c0y + S, n - 1), ez = Math.min(c0z + S, n - 1);
-  for (let z = c0z; z < ez; z++)
-    for (let y = c0y; y < ey; y++)
-      for (let x = c0x; x < ex; x++) {
-        const d0 = D(x, y, z);
-        const ins = d0 < 0;
-        if (y > 0 && z > 0 && ins !== D(x + 1, y, z) < 0)
-          quad(V(x, y - 1, z - 1), V(x, y, z - 1), V(x, y, z), V(x, y - 1, z), ins);
-        if (x > 0 && z > 0 && ins !== D(x, y + 1, z) < 0)
-          quad(V(x - 1, y, z - 1), V(x - 1, y, z), V(x, y, z), V(x, y, z - 1), ins);
-        if (x > 0 && y > 0 && ins !== D(x, y, z + 1) < 0)
-          quad(V(x - 1, y - 1, z), V(x, y - 1, z), V(x, y, z), V(x - 1, y, z), ins);
-      }
-
-  if (!quads.length) return null;
-  return {
-    positions: new Float32Array(pos),
-    normals: new Float32Array(nor),
-    colors: new Float32Array(col),
-    ids: Int32Array.from(ids),
-    quads: new Uint32Array(quads),
-  };
-}
-
 export function quadsToTris(q) {
-  const t = new Uint32Array((q.length / 4) * 6);
+  const t = new q.constructor((q.length / 4) * 6);
   for (let i = 0, j = 0; i < q.length; i += 4) {
     t[j++] = q[i]; t[j++] = q[i + 1]; t[j++] = q[i + 2];
     t[j++] = q[i]; t[j++] = q[i + 2]; t[j++] = q[i + 3];
@@ -322,7 +242,7 @@ export function quadsToTris(q) {
 }
 
 export function quadsToLines(q) {
-  const l = new Uint32Array((q.length / 4) * 8);
+  const l = new q.constructor((q.length / 4) * 8);
   for (let i = 0, j = 0; i < q.length; i += 4) {
     l[j++] = q[i]; l[j++] = q[i + 1]; l[j++] = q[i + 1]; l[j++] = q[i + 2];
     l[j++] = q[i + 2]; l[j++] = q[i + 3]; l[j++] = q[i + 3]; l[j++] = q[i];
@@ -331,30 +251,36 @@ export function quadsToLines(q) {
 }
 
 // Une los chunks en una sola malla, fusionando los vértices repetidos en las fronteras.
-export function mergeChunks(parts) {
+// parts: [{ m, off }], n: muestras por lado de la rejilla. Si la rejilla ha crecido después de hacer un
+// trozo, sus números son los de antes (m.n) y off es lo que se ha corrido desde entonces. Solo se repiten las celdas de la última fila de cada trozo:
+// las demás se copian tal cual, sin buscarlas (en obras grandes, muchísimo más rápido).
+export function mergeChunks(parts, n) {
+  let mv = 0, mq = 0;
+  for (const { m } of parts) { mv += m.ids.length; mq += m.quads.length; }
+  const pos = new Float32Array(mv * 3), nor = new Float32Array(mv * 3), col = new Float32Array(mv * 3), quads = new Uint32Array(mq);
   const map = new Map();
-  const pos = [], nor = [], col = [], quads = [];
-  for (const m of parts) {
-    const remap = new Uint32Array(m.ids.length);
-    for (let i = 0; i < m.ids.length; i++) {
-      let g = map.get(m.ids[i]);
-      if (g === undefined) {
-        g = pos.length / 3;
-        map.set(m.ids[i], g);
-        for (let a = 0; a < 3; a++) {
-          pos.push(m.positions[i * 3 + a]);
-          nor.push(m.normals[i * 3 + a]);
-          col.push(m.colors[i * 3 + a]);
-        }
+  let nv = 0, nq = 0;
+  for (const { m, off = 0 } of parts) {
+    const { ids, positions, normals, colors, S, n: n0 } = m, last = S - 1, remap = new Uint32Array(ids.length);
+    for (let i = 0; i < ids.length; i++) {
+      const id0 = ids[i] >>> 0, yz = Math.floor(id0 / n0), z0 = Math.floor(yz / n0), y0 = yz - z0 * n0, x0 = id0 - yz * n0;
+      if (x0 % S === last || y0 % S === last || z0 % S === last) {
+        const id = x0 + off + n * (y0 + off + n * (z0 + off));
+        const g = map.get(id);
+        if (g !== undefined) { remap[i] = g; continue; }
+        map.set(id, nv);
       }
-      remap[i] = g;
+      const a = nv * 3, b = i * 3, c = i * 4;
+      const x = normals[c], y = normals[c + 1], z = normals[c + 2], l = Math.hypot(x, y, z) || 1;
+      pos[a] = positions[b]; pos[a + 1] = positions[b + 1]; pos[a + 2] = positions[b + 2];
+      nor[a] = x / l; nor[a + 1] = y / l; nor[a + 2] = z / l;
+      col[a] = colors[b] / 255; col[a + 1] = colors[b + 1] / 255; col[a + 2] = colors[b + 2] / 255;
+      remap[i] = nv++;
     }
-    for (let i = 0; i < m.quads.length; i++) quads.push(remap[m.quads[i]]);
+    const q = m.quads;
+    for (let i = 0; i < q.length; i++) quads[nq++] = remap[q[i]];
   }
-  return {
-    positions: new Float32Array(pos), normals: new Float32Array(nor),
-    colors: new Float32Array(col), quads: new Uint32Array(quads),
-  };
+  return { positions: pos.slice(0, nv * 3), normals: nor.slice(0, nv * 3), colors: col.slice(0, nv * 3), quads };
 }
 
 // sRGB (0-1) -> lineal, para three.js y glTF.

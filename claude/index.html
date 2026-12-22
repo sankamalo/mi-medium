@@ -23,7 +23,7 @@
     html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
       font: 700 13px/1.35 Mali, 'Noto Sans Thai', system-ui, -apple-system, sans-serif; user-select: none; }
     #app canvas { display: block; }
-    #hud { position: fixed; top: 12px; left: 12px; width: 348px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin;
+    #hud { position: fixed; top: 12px; left: 12px; width: 348px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--soft) transparent;
       background: var(--ink); border: 6px solid var(--ink); border-radius: 24px; display: flex; flex-direction: column; gap: 6px; z-index: 2; }
     .blk { padding: 12px; color: var(--fg); border-radius: 18px; }
     .blk.ink { background: var(--ink); --fg: var(--paper); --mute: #cfc9b8; }
@@ -41,7 +41,7 @@
     button { flex: 1 1 auto; padding: 8px 8px; border: 2px solid var(--ink); border-radius: 12px; background: var(--white); color: var(--soft);
       box-shadow: 0 3px 0 var(--ink); font: var(--btn); text-transform: uppercase; cursor: pointer; }
     button:hover { background: var(--hover); }
-    button:focus-visible { outline: 3px solid var(--white); outline-offset: 1px; }
+    button:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--white); outline-offset: 1px; }
     button.primary, button.on { background: var(--yellow); box-shadow: none; transform: translateY(3px); }
     button:disabled { opacity: 0.45; cursor: default; }
     .blk.ink button { box-shadow: none; }
@@ -87,7 +87,7 @@
     body.spectator #spec { display: block; }
     body.spectator.vertical { background: #000; }
     body.spectator #spec.hidden { display: none; }
-    body.spectator #hud, body.spectator #help { display: none; }
+    body.spectator #hud, body.spectator #help, body.spectator #atajos { display: none; }
     body.limpio #toast, body.limpio #spec { display: none !important; }
     body.limpio { cursor: none; background: #000; }
     .lang b { font: 600 13px/1 Kanit, 'Noto Sans Thai', sans-serif; }
@@ -105,7 +105,23 @@
     #calib .big { font-size: 140px; font-family: Kanit, 'Noto Sans Thai', sans-serif; font-weight: 600; line-height: 1; }
     #calib .sub { font-size: 20px; color: var(--yellow); }
     #calib i { position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #3bff8a; box-shadow: 0 0 0 3px #0008; pointer-events: none; }
-    #help { position: fixed; bottom: 12px; left: 376px; right: 12px; color: var(--mute); font-size: 12px; text-align: center; pointer-events: none; }
+    #help { position: fixed; bottom: 14px; right: 16px; display: flex; align-items: center; gap: 12px; color: var(--mute); pointer-events: none; z-index: 2; }
+    #help button { flex: none; padding: 8px 14px; pointer-events: auto; }
+    #help button.on { transform: none; }
+    #atajos { position: fixed; bottom: 64px; right: 16px; width: min(720px, calc(100% - 392px)); max-height: calc(100vh - 90px); overflow-y: auto; z-index: 21; padding: 16px 18px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 8px 16px; background: var(--paper); color: var(--ink); border: 5px solid var(--ink); border-radius: 26px 20px 28px 18px / 20px 28px 18px 26px; }
+    #atajos[hidden] { display: none; }
+    #atajos h3 { margin: 0 0 6px; font-size: 17px; }
+    #atajos section div { display: flex; align-items: baseline; gap: 8px; margin: 5px 0; }
+    #atajos kbd { flex: none; min-width: 26px; text-align: center; font: inherit; font-size: 12px; padding: 1px 7px; background: var(--white); border: 2px solid var(--ink); border-radius: 8px; }
+    #atajos p { grid-column: 1 / -1; margin: 4px 0 0; color: #4d483f; }
+    #atajos > button { grid-column: 1 / -1; justify-self: end; padding: 8px 18px; }
+    #hud h1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; font-size: 24px; }
+    #hud h1 small { font-size: 12px; padding: 4px 9px; border-radius: 10px; background: var(--soft); color: var(--paper); letter-spacing: 0; }
+    #histRow button { flex: 1 1 0; padding: 9px 4px; }
+    #sinGafas { display: none; margin: 0; color: var(--mute); }
+    body.singafas #sinGafas { display: block; }
+    body.singafas #xrRow, body.singafas #ctlRow { display: none; }
     #radial { position: fixed; width: 380px; height: 380px; display: none; cursor: pointer; z-index: 3; }
     #brushPreview { position: fixed; width: 160px; height: 160px; display: none; pointer-events: none; z-index: 3; }
     #obraList { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; max-height: 150px; overflow-y: auto; }
@@ -143,7 +159,8 @@
     #volverVR small { display: block; margin-top: 28px; font: 500 clamp(22px, 4vw, 48px)/1.2 Kanit, 'Noto Sans Thai', sans-serif; }
     #volverVR[hidden] { display: none; }
     @keyframes volverLate { 50% { background: #ffe9a8; box-shadow: inset 0 0 0 28px rgba(255,223,133,.6); } }
-    @media (max-width: 600px) { #hud { width: calc(100% - 24px); } #help { display: none; } }
+    @media (max-width: 600px) { #hud { width: calc(100% - 24px); } #help, #atajos { display: none; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
   
     /* ---- Cera de colegio: grano de cera, bordes hechos a mano y letra de cuaderno ---- */
     :root { --grano: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9 .18' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.55'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' transform='rotate(-28 80 80)'/%3E%3C/svg%3E");
@@ -155,9 +172,11 @@
     button:hover { rotate: 0deg; scale: 1.04; }
     button:active { scale: .96; }
     #hud h1, .sec { font-family: Mali, 'Noto Sans Thai', sans-serif; font-weight: 700; }
-    #hud h1 { rotate: -1.2deg; letter-spacing: .5px; }
-    #temaRow button { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 4px; }
-    #temaRow button::before { content: ''; width: 13px; height: 13px; border-radius: 50% 45% 55% 48%; background: var(--c); border: 2px solid var(--ink); flex: none; }
+    #hud h1 { rotate: -.6deg; letter-spacing: .5px; }
+    /* Los colores de la app: cinco pegotes de cera, sin letras (el nombre sale al pasar por encima). */
+    #temaRow { gap: 10px; }
+    #temaRow button { flex: none; width: 30px; height: 30px; padding: 0; font-size: 0; background-color: var(--c); border: 2.5px solid var(--paper); border-radius: 50% 45% 55% 48%; opacity: .75; }
+    #temaRow button.on { opacity: 1; outline: 3px solid var(--yellow); outline-offset: 2px; }
 </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
@@ -168,17 +187,18 @@
   <button id="volverVR" hidden>Come back into VR<small>Volver a la VR · กลับเข้า VR</small></button>
   <div id="hud">
   <div class="blk ink">
-    <h1>LA PLASTILINA <small style="font-size:.45em;opacity:.7">versión Claude</small></h1>
-    <div class="row">
+    <h1>LA PLASTILINA <small>Claude</small></h1>
+    <p id="sinGafas">Para entrar en VR, abre esta página en las gafas.</p>
+    <div class="row" id="xrRow">
       <button id="btnAR" class="primary" disabled>Gafas: AR (sin fondo)</button>
       <button id="btnVR" disabled>Gafas: VR</button>
     </div>
     <div class="row" id="temaRow">
-      <button data-tema="ceras" style="--c:#7DB4F5">Ceras</button>
-      <button data-tema="mar" style="--c:#5EC8F0">Mar</button>
-      <button data-tema="fresa" style="--c:#FF6F7D">Fresa</button>
-      <button data-tema="rana" style="--c:#7FD97A">Rana</button>
-      <button data-tema="chuche" style="--c:#C4A2F7">Chuche</button>
+      <button data-tema="ceras" title="Ceras" style="--c:#7DB4F5">Ceras</button>
+      <button data-tema="mar" title="Mar" style="--c:#5EC8F0">Mar</button>
+      <button data-tema="fresa" title="Fresa" style="--c:#FF6F7D">Fresa</button>
+      <button data-tema="rana" title="Rana" style="--c:#7FD97A">Rana</button>
+      <button data-tema="chuche" title="Chuche" style="--c:#C4A2F7">Chuche</button>
     </div>
     <div class="row" id="ctlRow">
       <button id="ctlHands">Manos</button>
@@ -193,7 +213,7 @@
     <label>Fuerza <input id="strength" type="range" min="0.05" max="1" step="0.05" /></label>
     <div class="sec">Lo que más usas</div>
     <div class="row" id="favRow"></div>
-    <div class="row"><button id="btnUndo">Deshacer</button><button id="btnMenu">Herramientas</button></div>
+    <div class="row" id="histRow"><button id="btnUndo" title="Cmd+Z">Deshacer</button><button id="btnRedo" title="Cmd+Mayús+Z">Rehacer</button><button id="btnMenu">Herramientas</button></div>
     <details class="fold" id="foldPincel">
       <summary>Todo el pincel</summary>
     <div class="sec">Resolución</div>
@@ -350,10 +370,38 @@
     </details>
   </div>
   </div>
-  <div id="help">
-    Clic izq. sobre el modelo: esculpir · Clic izq. fuera: girar · Clic der.: dial de herramientas ·
-    Botón central: mover vista · Rueda: zoom · SHIFT: suavizar · CTRL: invertir · ALT+clic: coger color · [ ]: tamaño ·
-    1–9 y 0: herramientas (8 = arrastrar) · B: forma del pincel · G: mover capa (arrastra · Shift+arrastra = girar · rueda sobre la capa = escalar) · P: pintar · W: ver malla · X: simetría · N: nueva capa · TAB: siguiente capa · R: remesh · E: a Blender · Cmd+Z: deshacer · , y .: fotograma · O: reproducir
+  <div id="help"><span>Clic en el barro: esculpir · fuera: girar · rueda: acercar</span><button id="btnAtajos" title="Todos los atajos (?)">Atajos</button></div>
+  <div id="atajos" role="dialog" hidden>
+    <section><h3>Ratón</h3>
+      <div><kbd>Clic en el barro</kbd><span>Esculpir</span></div>
+      <div><kbd>Clic fuera</kbd><span>Girar la vista</span></div>
+      <div><kbd>Clic derecho</kbd><span>Dial de herramientas</span></div>
+      <div><kbd>Botón central</kbd><span>Mover la vista</span></div>
+      <div><kbd>Rueda</kbd><span>Acercar o alejar</span></div>
+      <div><kbd>Alt + clic</kbd><span>Coger un color</span></div>
+    </section>
+    <section><h3>Pincel</h3>
+      <div><kbd>Mayús</kbd><span>Suavizar mientras lo pulsas</span></div>
+      <div><kbd>Ctrl</kbd><span>Hacer lo contrario</span></div>
+      <div><kbd>[ ]</kbd><span>Tamaño</span></div>
+      <div><kbd>1–9 y 0</kbd><span>Herramientas</span></div>
+      <div><kbd>B</kbd><span>Forma del pincel</span></div>
+      <div><kbd>P</kbd><span>Pintar</span></div>
+      <div><kbd>X</kbd><span>Simetría</span></div>
+    </section>
+    <section><h3>Obra</h3>
+      <div><kbd>Cmd + Z</kbd><span>Deshacer</span></div>
+      <div><kbd>N</kbd><span>Capa nueva</span></div>
+      <div><kbd>Tab</kbd><span>Siguiente capa</span></div>
+      <div><kbd>G</kbd><span>Mover la capa</span></div>
+      <div><kbd>W</kbd><span>Ver malla</span></div>
+      <div><kbd>R</kbd><span>Remesh</span></div>
+      <div><kbd>E</kbd><span>A Blender</span></div>
+      <div><kbd>, y .</kbd><span>Cambiar de fotograma</span></div>
+      <div><kbd>O</kbd><span>Reproducir</span></div>
+    </section>
+    <p>Moviendo la capa: arrastra para llevarla, Mayús + arrastra para girarla y rueda para el tamaño.</p>
+    <button id="atajosNo">Cerrar</button>
   </div>
   <div id="spec">
     <b>LA PLASTILINA · ESPEJO</b> <span id="specStatus">Esperando a las gafas…</span>

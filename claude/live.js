@@ -123,6 +123,12 @@ export async function fetchBlob(id) {
 
 // Formato: [u32 longitud meta][meta JSON][trozos binarios, cada uno alineado a 4 bytes].
 export function pack(meta, parts) {
+  const it = packSteps(meta, parts);
+  for (let r = it.next(); ; r = it.next()) if (r.done) return r.value;
+}
+// Lo mismo poco a poco: cede el paso cada medio mega, para repartirlo entre varias imágenes.
+// parts: ArrayBuffer o vistas (se copian aquí, una sola vez).
+export function* packSteps(meta, parts) {
   const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
   const pad = (n) => Math.ceil(n / 4) * 4;
   let size = 4 + pad(metaBytes.length);
@@ -130,10 +136,11 @@ export function pack(meta, parts) {
   const out = new Uint8Array(size);
   new DataView(out.buffer).setUint32(0, metaBytes.length, true);
   out.set(metaBytes, 4);
-  let off = 4 + pad(metaBytes.length);
+  let off = 4 + pad(metaBytes.length), done = 0;
   for (const p of parts) {
-    out.set(new Uint8Array(p), off);
+    out.set(ArrayBuffer.isView(p) ? new Uint8Array(p.buffer, p.byteOffset, p.byteLength) : new Uint8Array(p), off);
     off += pad(p.byteLength);
+    if ((done += p.byteLength) > 524288) { done = 0; yield; }
   }
   return out.buffer;
 }

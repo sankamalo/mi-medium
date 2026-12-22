@@ -89,13 +89,12 @@ function grainPattern(g) {
 function crayonFill(g, color, seed = 0, strength = 1) {
   g.fillStyle = color;
   g.fill();
-  g.save();
-  g.clip();
+  const p = grainPattern(g);
+  p.setTransform(new DOMMatrix([1, 0, 0, 1, (seed * 37) % 192, (seed * 53) % 192]));
   g.globalAlpha = strength;
-  g.translate((seed * 37) % 192, (seed * 53) % 192);
-  g.fillStyle = grainPattern(g);
-  g.fillRect(-400, -400, 3000, 3000);
-  g.restore();
+  g.fillStyle = p;
+  g.fill();
+  g.globalAlpha = 1;
 }
 // Contorno de cera: una pasada firme y otra más fina, un pelín movida y a trozos.
 function crayonStroke(g, color, width = 3) {
@@ -218,18 +217,78 @@ export class CanvasPanel {
     return changed;
   }
 
+  // Repintarlo entero la próxima vez (han llegado letras, iconos o dibujos nuevos).
+  invalidate() { this.keys = null; }
+
+  // Todo lo que hace que un widget se vea como se ve: si no cambia, no hay que repintarlo.
+  key(w, i, sizes) {
+    return [w.type, w.x, w.y, w.w, w.h, w.label && t(w.label), w.type === 'label' ? t(w.text) : w.text ? t(w.text() ?? '') : '', w.active?.() ? 1 : 0, w.get?.(), w.color, w.fill, w.icon, w.dot,
+      w.size, w.max, w.wrap, w.align, w.head, w.plain, w.plus, sizes[w.group], this.drag === w ? 1 : 0, !this.hoverOverlay && i === this.hover ? 1 : 0].join('\u0001');
+  }
+  // Lo que ocupa de verdad en el lienzo, con su sombra y su temblor: [x0, y0, x1, y1].
+  area(w) {
+    if (w.type === 'slider') return [w.x - 22, w.y - 46, w.x + w.w + 22, w.y + w.h + 14];
+    if (w.type !== 'label') return [w.x - 7, w.y - 7, w.x + w.w + 7, w.y + w.h + (w.type === 'tab' ? 34 : 12)];
+    const g = this.ctx, font = w.head ? headFont : mali, size = Math.max(20, w.size || 26), str = t(w.text);
+    let n = 1, width;
+    if (w.wrap) { n = wrapLines(g, font, str, size, w.wrap).length; width = w.wrap; }
+    else { g.font = font(size); width = g.measureText(str).width; if (w.max) width = Math.min(width, w.max * 1.1); }
+    const x = w.align === 'center' ? w.x - width / 2 : w.align === 'right' ? w.x - width : w.x;
+    return [x - 14, w.y - size * 0.8, x + width + 14, w.y + size * (0.8 + (n - 1) * 1.22)];
+  }
+
+  // Dibuja solo lo que ha cambiado desde la última vez. Devuelve false si no había nada que cambiar
+  // (y entonces no hay que volver a subirlo a la tarjeta gráfica, que es lo caro).
   draw() {
+    const before = this.widgets;
     this.widgets = this.build();
     const g = this.ctx;
     const P = this.pad;
-    g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    g.clearRect(0, 0, this.w + 2 * P, this.h + 2 * P);
-    g.translate(P, P);
-    g.textBaseline = 'middle';
     // Los bloques van sobre un fondo de tinta que solo llega hasta donde acaban: esa es la línea gruesa.
     const blocks = this.widgets.filter((w) => w.type === 'block');
     const bottom = blocks.reduce((b, w) => Math.max(b, w.y + w.h), 0);
     const right = blocks.reduce((b, w) => Math.max(b, w.x + w.w), 0); // el panel sencillo solo usa la mitad
+    // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
+    const sizes = {};
+    this.widgets.forEach((w) => {
+      if (w.type === 'tab') { // todas las pestañas con la misma letra, esté cual esté puesta
+        sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, headFont, t(w.label), 28, w.w - 56));
+        return;
+      }
+      if (w.type !== 'button' || !w.group) return;
+      const ix = w.icon && !(w.h > 80 && w.w < w.h * 2.6) ? Math.min(w.h * 0.62, w.h >= 80 ? 64 : 40) + 8 : 0;
+      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, btnFont, t(w.label), w.size || 26, w.w - 16 - (w.dot ? 50 : 0) - ix));
+    });
+    const keys = this.widgets.map((w, i) => this.key(w, i, sizes));
+    const frame = [bottom, right, this.thumb, CERA.ink, CERA.paper, CERA.yellow, CERA.white].join();
+    let zone = null; // null = todo
+    if (this.keys && this.frame === frame && this.keys.length === keys.length) {
+      const ch = [];
+      keys.forEach((k, i) => { if (k !== this.keys[i]) ch.push(i); });
+      if (!ch.length) return false;
+      if (ch.length < 14 && !ch.some((i) => this.widgets[i].type === 'block' || before[i].type === 'block')) {
+        const s = this.scale; // a píxeles enteros: si no, se vería la costura
+        zone = ch.flatMap((i) => [this.area(before[i]), this.area(this.widgets[i])])
+          .map(([a, b, c, d]) => [Math.floor((a + P) * s), Math.floor((b + P) * s), Math.ceil((c + P) * s), Math.ceil((d + P) * s)]);
+      }
+    }
+    this.keys = keys;
+    this.frame = frame;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (zone) {
+      g.beginPath();
+      for (const [a, b, c, d] of zone) g.rect(a, b, c - a, d - b);
+      g.clip();
+    }
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    g.setTransform(this.scale, 0, 0, this.scale, P * this.scale, P * this.scale);
+    g.textBaseline = 'middle';
+    const inZone = (w) => {
+      if (!zone) return true;
+      const s = this.scale, [a, b, c, d] = this.area(w);
+      return zone.some((q) => (a + P) * s < q[2] && (c + P) * s > q[0] && (b + P) * s < q[3] && (d + P) * s > q[1]);
+    };
     if (P) {
       // La paleta de pintor: esquinas muy redondas y un hueco para el pulgar en el lado de la mano.
       const pw = Math.min(this.w, right + 8) + 2 * P - 4, ph = bottom + 8 + 2 * P - 4;
@@ -245,16 +304,10 @@ export class CanvasPanel {
       box(g, 2, 2, Math.min(this.w, right + 8) - 4, bottom + 4, 34, 1, 2.4);
       crayonFill(g, CERA.ink, 1, 0.6);
     }
-    // Los botones de una misma fila llevan todos la misma letra: la que le quepa al texto más largo.
-    const sizes = {};
-    this.widgets.forEach((w) => {
-      if (w.type !== 'button' || !w.group) return;
-      const ix = w.icon && !(w.h > 80 && w.w < w.h * 2.6) ? Math.min(w.h * 0.62, w.h >= 80 ? 64 : 40) + 8 : 0;
-      sizes[w.group] = Math.min(sizes[w.group] ?? 99, fitSize(g, btnFont, w.plain ? t(w.label) : t(w.label).toUpperCase(), w.size || 26, w.w - 16 - (w.dot ? 50 : 0) - ix));
-    });
     let text = CERA.ink, onInk = false;
     this.widgets.forEach((w, i) => {
       const hov = !this.hoverOverlay && i === this.hover, seed = Math.round(w.x) * 7 + Math.round(w.y) * 13;
+      if (w.type !== 'block' && !inZone(w)) return;
       if (w.type === 'block') {
         box(g, w.x, w.y, w.w, w.h, 26, seed, 2.2);
         crayonFill(g, w.color, seed, w.color === CERA.ink ? 0.7 : 1);
@@ -275,7 +328,7 @@ export class CanvasPanel {
         }
       } else if (w.type === 'button') {
         const on = w.active?.();
-        const str = w.plain ? t(w.label) : t(w.label).toUpperCase();
+        const str = t(w.label);
         // Sin apretar lleva una sombra de cera; apretado se hunde sobre ella y se pone del color de «puesto».
         const d = on ? 3 : 0, rad = Math.min(20, w.h / 2);
         if (!on && !onInk) { box(g, w.x + 1, w.y + 5, w.w, w.h, rad, seed + 5); g.fillStyle = CERA.ink; g.fill(); }
@@ -314,9 +367,8 @@ export class CanvasPanel {
         crayonFill(g, on ? w.color : hov ? CERA.hover : CERA.white, seed, on && w.color === CERA.ink ? 0.7 : 1);
         if (!on) { box(g, w.x + 15, w.y + w.h / 2 - 10, 22, 22, 11, seed + 3, 1.2); crayonFill(g, w.color, seed + 3); }
         g.fillStyle = on && w.color === CERA.ink ? CERA.paper : CERA.ink;
-        const room = w.w - (on ? 24 : 64);
-        g.font = headFont(fitSize(g, headFont, t(w.label), 28, room));
-        scribble(g, t(w.label), on ? w.x + w.w / 2 : w.x + 48, w.y + w.h / 2 + 2, on ? 'center' : 'left', seedOf(w.label));
+        g.font = headFont(sizes[w.group]);
+        scribble(g, t(w.label), on ? w.x + w.w / 2 : w.x + 44, w.y + w.h / 2 + 2, on ? 'center' : 'left', seedOf(w.label));
       } else if (w.type === 'thumb') {
         const on = w.active?.();
         box(g, w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3, 14, seed);
@@ -361,6 +413,8 @@ export class CanvasPanel {
         crayonStroke(g, CERA.ink, 3);
       }
     });
+    g.restore();
+    return true;
   }
 }
 

@@ -9,8 +9,8 @@ import { createControllerRig, Flower, surfaceNets, wheelColor, wheelSpot } from 
 import { CanvasPanel, CERA, kanit, mali, TEMAS, setTema, iconListeners } from './panel.js';
 import { parseModel, refType, REF_TYPES } from './referencia.js';
 import { STAMPS, addOwnStamp, removeOwnStamp, stampFromGrid, stampThumb } from './sellos.js';
-import { Live, fetchBlob, pack, unpack, API, server, checkServer, CLIENT_ID, setMac, macAddress, MAC_CASA } from './live.js';
-import { idbGet, idbSet, idbDel, idbKeys } from './store.js';
+import { Live, fetchBlob, pack, packSteps, unpack, API, server, checkServer, CLIENT_ID, setMac, macAddress, MAC_CASA } from './live.js';
+import { idbGet, idbSet, idbSetAll, idbDel, idbKeys } from './store.js';
 import { remeshSDF, bakeMesh, meshArea, subdivideQuads } from './remesh.js';
 import { createWebcam, calibUI } from './camara.js';
 import { t, getLang, setLang, translateDOM, setZurdoTextos } from './i18n.js';
@@ -22,6 +22,7 @@ import { Receptor } from './llamada.js';
 import { looksBlack, findSheet, flattenSheet } from './hoja.js';
 import { Tutorial } from './tutorial.js';
 import { HandRig, handGlow, FINGER_COLORS, lado } from './manosxr.js';
+import { Teatro } from './teatro.js';
 import { parsePiece, PIECE_TYPES, meshField } from './pieza.js';
 
 // Por encima de 512 (pedido el 2026-12-03 para el premio Drago): más finos, más pesados.
@@ -403,8 +404,8 @@ function buildMesh(positions, normals, colors, quads, mat) {
   const geo = new THREE.BufferGeometry();
   const pos = new THREE.BufferAttribute(positions, 3);
   geo.setAttribute('position', pos);
-  // Color en 3 bytes por vértice (en vez de 12): con mucho detalle la memoria del casco se nota.
-  geo.setAttribute('color', new THREE.BufferAttribute(colorsToBytes(colors), 3, true));
+  // Color en 4 bytes por vértice (en vez de 12): con mucho detalle la memoria del casco se nota.
+  geo.setAttribute('color', new THREE.BufferAttribute(colorsToBytes(colors), 4, true));
   geo.setIndex(new THREE.BufferAttribute(quadsToTris(quads), 1));
   if (normals) geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   else geo.computeVertexNormals();
@@ -413,10 +414,66 @@ function buildMesh(positions, normals, colors, quads, mat) {
   if (state.wire) wireOf(r);
   return r;
 }
+// Un trozo de vóxel: ya viene listo del ayudante (ver «listo» en mesher.js), solo hay que colgarlo.
+function buildChunk(m) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 4, true));
+  geo.setAttribute('color', new THREE.BufferAttribute(m.lin, 4, true));
+  geo.setIndex(new THREE.BufferAttribute(m.index, 1));
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(m.ball[0], m.ball[1], m.ball[2]), m.ball[3]);
+  geo.userData.refs = 1;
+  const r = { mesh: new THREE.Mesh(geo, clay), lines: null, quads: m.quads, group: null, m };
+  if (state.wire) wireOf(r);
+  return r;
+}
+// Racimos: cada trozo de malla es una orden de dibujo, y con mucho detalle hay cientos (por dos ojos).
+// Cuando una zona lleva un rato quieta, sus trozos se juntan en una sola pieza; al volver a esculpir
+// ahí, el racimo se deshace y sale otra vez cada trozo por su lado.
+const RACIMO = 4, RACIMO_ESPERA = 1500;
+function buildRacimo(rs) {
+  let nv = 0, ni = 0;
+  for (const r of rs) { nv += r.m.ids.length; ni += r.m.index.length; }
+  const pos = new Float32Array(nv * 3), nor = new Int16Array(nv * 4), col = new Uint8Array(nv * 4), idx = nv < 65536 ? new Uint16Array(ni) : new Uint32Array(ni);
+  const box = new THREE.Box3(), geo = new THREE.BufferGeometry();
+  let v = 0, k = 0;
+  for (const { m, mesh } of rs) {
+    pos.set(m.positions, v * 3);
+    nor.set(m.normals, v * 4);
+    col.set(m.lin, v * 4);
+    for (let i = 0; i < m.index.length; i++) idx[k++] = m.index[i] + v;
+    v += m.ids.length;
+    const s = mesh.geometry.boundingSphere;
+    box.expandByPoint(vRac.copy(s.center).addScalar(s.radius)).expandByPoint(vRac.copy(s.center).addScalar(-s.radius));
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 4, true));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+  return new THREE.Mesh(geo, clay);
+}
+const vRac = new THREE.Vector3();
+// Los trozos están siempre donde está su fotograma: comparten su matriz y nadie la recalcula trozo a trozo.
+function soloMatriz() {
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  g.userData.fija = true;
+  g.updateMatrixWorld = function (force) {
+    if (!this.matrixWorldNeedsUpdate && !force) return;
+    if (this.parent) this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix); else this.matrixWorld.copy(this.matrix);
+    this.matrixWorldNeedsUpdate = false;
+  };
+  return g;
+}
+function colgar(group, o) {
+  if (group.userData.fija) { o.matrixWorld = group.matrixWorld; o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false; }
+  group.add(o);
+}
 // La misma malla en otro fotograma: no ocupa más memoria.
 function shareMesh(src) {
   src.mesh.geometry.userData.refs++;
-  const r = { mesh: new THREE.Mesh(src.mesh.geometry, clay), lines: null, quads: src.quads, group: null, m: src.m };
+  const r = { mesh: new THREE.Mesh(src.mesh.geometry, clay), lines: null, quads: src.quads, group: null, m: src.m, off: src.off };
   if (state.wire) wireOf(r);
   return r;
 }
@@ -427,14 +484,14 @@ function wireOf(r) {
     lgeo.setAttribute('position', r.mesh.geometry.getAttribute('position'));
     lgeo.setIndex(new THREE.BufferAttribute(quadsToLines(r.quads), 1));
     r.lines = new THREE.LineSegments(lgeo, wireMat);
-    if (r.group) r.group.add(r.lines);
+    if (r.group) colgar(r.group, r.lines);
   }
   return r.lines;
 }
 function addMesh(group, r) {
   r.group = group;
-  group.add(r.mesh);
-  if (r.lines) group.add(r.lines);
+  colgar(group, r.mesh);
+  if (r.lines) colgar(group, r.lines);
 }
 function setMeshWire(r, v) {
   if (v) wireOf(r).visible = true;
@@ -455,8 +512,8 @@ const LIN8 = new Uint8Array(256).map((_, i) => {
   return Math.round(255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
 });
 function colorsToBytes(c) {
-  const out = new Uint8Array(c.length);
-  for (let i = 0; i < c.length; i++) out[i] = LIN8[Math.max(0, Math.min(255, Math.round(c[i] * 255)))];
+  const out = new Uint8Array((c.length / 3) * 4).fill(255);
+  for (let i = 0, j = 0; i < c.length; i++) { out[j++] = LIN8[Math.max(0, Math.min(255, Math.round(c[i] * 255)))]; if (j % 4 === 3) j++; }
   return out;
 }
 
@@ -502,10 +559,9 @@ class Layer {
   set C(v) { this.f.C = v; }
 
   makeFrame(grid) {
-    const voxels = new THREE.Group();
+    const voxels = soloMatriz();
     voxels.visible = false;
-    voxels.matrixAutoUpdate = false;
-    return { grid, voxels, chunks: [], dirty: new Set(), C: 0, inv: new THREE.Matrix4(), s: 1, moved: false, pending: new Map(), shown: new Map(), epoch: 0 };
+    return { grid, voxels, racimos: new Set(), sueltos: new Set(), chunks: [], dirty: new Set(), C: 0, inv: new THREE.Matrix4(), s: 1, moved: false, pending: new Map(), shown: new Map(), epoch: 0 };
   }
   // Dónde está un fotograma. Mover, girar o escalar solo cambia esta matriz: la rejilla y su malla no
   // se tocan, así que no se pierde detalle aunque muevas la pieza mil veces.
@@ -536,6 +592,8 @@ class Layer {
       if (!r) return null;
       const c = shareMesh(r);
       addMesh(f.voxels, c);
+      c.t = performance.now();
+      f.sueltos.add(c);
       return c;
     });
     f.dirty = new Set(src.dirty);
@@ -543,6 +601,7 @@ class Layer {
     return f;
   }
   insertFrame(f, at) {
+    this.frames.forEach((x) => this.soltarTodo(x));
     this.frames.splice(at, 0, f);
     this.group.add(f.voxels);
   }
@@ -556,8 +615,66 @@ class Layer {
       this.f.voxels.visible = true;
     }
   }
-  disposeFrame(f) {
+  // ---- Racimos (ver buildRacimo) ----
+  soltar(f, c) {
+    f.voxels.remove(c.mesh);
+    c.mesh.geometry.dispose();
+    f.racimos.delete(c);
+    const now = performance.now();
+    for (const r of c.rs) { r.racimo = null; r.t = now; addMesh(f.voxels, r); f.sueltos.add(r); }
+  }
+  soltarTodo(f = this.f) { for (const c of f.racimos) this.soltar(f, c); }
+  // Junta una zona que lleve un rato quieta (ya = sin esperar). Devuelve si ha hecho algo.
+  agrupar(ya = false) {
+    const f = this.f, now = performance.now();
+    if (!ya && now < (f.otraVez || 0)) return false;
+    f.otraVez = now + 250;
+    if (this.frames.length > 1 || state.wire || this.remesh || f.sueltos.size < 2) return false;
+    const w = RACIMO * CHUNK * f.grid.h, zonas = new Map();
+    for (const r of f.sueltos) {
+      const [x, y, z] = r.m.ball, k = `${Math.floor(x / w)},${Math.floor(y / w)},${Math.floor(z / w)}`;
+      const q = zonas.get(k) || zonas.set(k, { rs: [], nuevo: false }).get(k);
+      q.rs.push(r);
+      if (!ya && now - r.t < RACIMO_ESPERA) q.nuevo = true;
+    }
+    let best = null;
+    for (const q of zonas.values()) if (!q.nuevo && q.rs.length > 1 && (!best || q.rs.length > best.rs.length)) best = q;
+    if (!best) return false;
+    f.otraVez = 0;
+    const c = { rs: best.rs, mesh: buildRacimo(best.rs) };
+    for (const r of best.rs) {
+      r.racimo = c;
+      f.sueltos.delete(r);
+      f.voxels.remove(r.mesh);
+      // Fuera de la tarjeta gráfica (no de la memoria): así juntar no ocupa el doble.
+      if (r.mesh.geometry.userData.refs === 1) r.mesh.geometry.dispose();
+    }
+    colgar(f.voxels, c.mesh);
+    f.racimos.add(c);
+    return true;
+  }
+  quitar(f, ci) {
+    const r = f.chunks[ci];
+    f.chunks[ci] = null;
+    if (!r) return;
+    if (r.racimo) this.soltar(f, r.racimo);
+    f.sueltos.delete(r);
+    disposeMesh(f.voxels, r);
+  }
+  poner(f, ci, r) {
+    addMesh(f.voxels, r);
+    f.chunks[ci] = r;
+    r.t = performance.now();
+    f.sueltos.add(r);
+  }
+  vaciar(f) {
+    for (const c of f.racimos) { f.voxels.remove(c.mesh); c.mesh.geometry.dispose(); }
+    f.racimos.clear();
+    f.sueltos.clear();
     f.chunks.forEach((ch) => ch && disposeMesh(f.voxels, ch));
+  }
+  disposeFrame(f) {
+    this.vaciar(f);
     f.chunks = [];
     f.epoch++;
     f.pending.clear();
@@ -600,7 +717,7 @@ class Layer {
   }
 
   rebuildFrame(f) {
-    f.chunks.forEach((ch) => ch && disposeMesh(f.voxels, ch));
+    this.vaciar(f);
     f.C = Math.ceil((f.grid.n - 1) / CHUNK);
     f.chunks = new Array(f.C ** 3).fill(null);
     f.dirty.clear();
@@ -635,7 +752,7 @@ class Layer {
     this.C = Math.ceil((g.n - 1) / CHUNK);
     const C = this.C, shift = (i) => (i % oldC) + k + C * ((Math.floor(i / oldC) % oldC) + k + C * (Math.floor(i / (oldC * oldC)) + k));
     this.chunks = new Array(C ** 3).fill(null);
-    oldChunks.forEach((ch, i) => { if (ch) this.chunks[shift(i)] = ch; });
+    oldChunks.forEach((ch, i) => { if (ch) { this.chunks[shift(i)] = ch; ch.off = (ch.off || 0) + S; } });
     this.dirty = new Set();
     for (const i of oldDirty) this.dirty.add(shift(i));
     // Lo que estaba en camino llega con los números viejos: se vuelve a pedir.
@@ -694,24 +811,15 @@ class Layer {
         continue;
       }
       f.shown.set(ci, ++meshSeq);
-      if (f.chunks[ci]) disposeMesh(f.voxels, f.chunks[ci]);
-      f.chunks[ci] = null;
+      this.quitar(f, ci);
       // Si el fotograma anterior es igual en este trozo, se aprovecha su malla.
       const twin = prev && prev.C === C && !prev.dirty.has(ci) && f.grid.sameRegion(prev.grid, cx * CHUNK - B_PAD, cy * CHUNK - B_PAD, cz * CHUNK - B_PAD,
         (cx + 1) * CHUNK + B_PAD, (cy + 1) * CHUNK + B_PAD, (cz + 1) * CHUNK + B_PAD);
       if (twin) {
-        if (prev.chunks[ci]) {
-          f.chunks[ci] = shareMesh(prev.chunks[ci]);
-          addMesh(f.voxels, f.chunks[ci]);
-        }
+        if (prev.chunks[ci]) this.poner(f, ci, shareMesh(prev.chunks[ci]));
       } else {
         const m = meshRegion(f.grid, cx * CHUNK, cy * CHUNK, cz * CHUNK, CHUNK, base);
-        if (m) {
-          const r = buildMesh(m.positions, m.normals, m.colors, m.quads, clay);
-          r.m = m;
-          addMesh(f.voxels, r);
-          f.chunks[ci] = r;
-        }
+        if (m) this.poner(f, ci, buildChunk(m));
       }
       if (performance.now() - t0 > budgetMs) break;
     }
@@ -724,14 +832,8 @@ class Layer {
     if (m === undefined) { f.dirty.add(ci); return; }
     if (tok <= (f.shown.get(ci) || 0)) return;
     f.shown.set(ci, tok);
-    if (f.chunks[ci]) disposeMesh(f.voxels, f.chunks[ci]);
-    f.chunks[ci] = null;
-    if (m) {
-      const r = buildMesh(m.positions, m.normals, m.colors, m.quads, clay);
-      r.m = m;
-      addMesh(f.voxels, r);
-      f.chunks[ci] = r;
-    }
+    this.quitar(f, ci);
+    if (m) this.poner(f, ci, buildChunk(m));
   }
   // Mallas que aún faltan (pedidas o en camino).
   get meshing() { return this.f.dirty.size + this.f.pending.size; }
@@ -745,7 +847,7 @@ class Layer {
 
   merged() {
     this.flush();
-    return mergeChunks(this.chunks.filter(Boolean).map((c) => c.m));
+    return mergeChunks(this.chunks.filter(Boolean), this.grid.n);
   }
 
   // Malla de Blender: el color se recupera de la rejilla en cada vértice.
@@ -822,6 +924,7 @@ class Layer {
   }
 
   setWire(v) {
+    if (v) this.frames.forEach((f) => this.soltarTodo(f));
     this.frames.forEach((f) => f.chunks.forEach((ch) => ch && setMeshWire(ch, v)));
     if (this.remesh) setMeshWire(this.remesh, v);
   }
@@ -1076,6 +1179,7 @@ function commitMerge(m) {
       T.remesh = null;
       T.voxels.visible = true;
     }
+    T.soltarTodo();
     m.oldMeshes = T.chunks.filter(Boolean);
     T.chunks = [];
     T.rebuildAll();
@@ -2503,7 +2607,8 @@ function plusThumb() {
 function stampsChanged() {
   flower.setStamps(stampRows().map((s) => ({ id: s.id, canvas: stampThumbs.get(s.id) })));
   drawStampBox();
-  if (panel3d.visible) drawPanel();
+  panel.invalidate();
+  drawPanel();
 }
 function drawStampBox() {
   const box = $('stampBox');
@@ -3155,6 +3260,7 @@ $('refOpacity').oninput = (e) => setRefOpacity(+e.target.value);
 $('latheSpeed').oninput = (e) => { state.latheSpeed = +e.target.value; };
 $('btnBase').onclick = () => setLayerBase(active, state.color);
 $('btnUndo').onclick = undo;
+$('btnRedo').onclick = redo;
 $('btnExport').onclick = exportModel;
 $('btnShare').onclick = shareModel;
 $('btnFoto').onclick = fotoPNG;
@@ -3305,8 +3411,18 @@ function renderLayers() {
   $('frameFpsVal').textContent = anim.fps;
 }
 
-let hudMsg = '', hudMsgUntil = 0;
+let hudMsg = '', hudMsgUntil = 0, hudPend = false;
 function updateHud() {
+  // Dentro de las gafas la página no se ve: solo se pone al día al salir.
+  if (renderer.xr.isPresenting) {
+    hudPend = true;
+    const tool = activeTool();
+    cursor.material.color.set(state.invert ? '#ffffff' : tool === 'paint' || tool === 'add' ? state.color : TOOL_COLORS[tool]);
+    if (performance.now() < hudMsgUntil) drawHud3D();
+    if (panel3d.visible) drawPanel();
+    return;
+  }
+  hudPend = false;
   if (favRow) paintFavRow();
   const el = $('tool');
   const tool = activeTool();
@@ -3942,9 +4058,18 @@ addEventListener('resize', () => {
 // ---------- Gafas (WebXR) ----------
 const btnAR = $('btnAR'), btnVR = $('btnVR');
 if (navigator.xr) {
-  navigator.xr.isSessionSupported('immersive-ar').then((ok) => (btnAR.disabled = !ok));
-  navigator.xr.isSessionSupported('immersive-vr').then((ok) => (btnVR.disabled = !ok));
-}
+  Promise.all([[btnAR, 'immersive-ar'], [btnVR, 'immersive-vr']].map(([b, m]) =>
+    navigator.xr.isSessionSupported(m).catch(() => false).then((ok) => { b.disabled = !ok; return ok; })))
+    .then((oks) => document.body.classList.toggle('singafas', !oks.some(Boolean)));
+} else document.body.classList.add('singafas'); // en el ordenador, los botones de las gafas solo estorban
+const verAtajos = (on = $('atajos').hidden) => { $('atajos').hidden = !on; $('btnAtajos').classList.toggle('on', on); };
+$('btnAtajos').onclick = () => verAtajos();
+$('atajosNo').onclick = () => verAtajos(false);
+addEventListener('keydown', (e) => {
+  if (e.target.matches?.('input:not([type=range]), textarea')) return;
+  if (e.key === '?') verAtajos();
+  else if (e.key === 'Escape' && !$('atajos').hidden) verAtajos(false);
+});
 // Manos o mandos: se elige en la pantalla de inicio y se recuerda. Con «Manos» los mandos siguen
 // funcionando si los coges; con «Mandos» las manos no hacen nada (para no esculpir sin querer).
 let control = 'hands';
@@ -4078,6 +4203,7 @@ async function startXR(mode) {
     session.addEventListener('end', () => {
       console.warn('[VR] la sesión se ha cerrado', xrSalida.aposta ? '(a propósito)' : '(la han cerrado las gafas)');
       if (!xrSalida.aposta) guardarAjustesVR();
+      setTimeout(() => { if (hudPend) updateHud(); });
       microGuardar();
       if (!xrSalida.aposta && !SPECTATOR) botonVolverVR(true);
       else { try { localStorage.removeItem(VR_KEY); localStorage.removeItem(AJ_KEY); } catch {} }
@@ -4155,6 +4281,40 @@ const ray = new THREE.Mesh(
   new THREE.MeshBasicMaterial({ color: 0x7fb6ff, transparent: true, opacity: 0.85, depthWrite: false }),
 );
 ray.visible = false;
+
+// ---------- Teatro de marionetas: tu muñeco de Blender en la mano (teatro.js) ----------
+const teatro = new Teatro({ scene, renderer, sfx, luces: [hemi, key, rim], alSalir: () => {
+  model.visible = teatro.verModelo;
+  const suelta = [xr.left, xr.right].flatMap((c) => c?.userData.src?.gamepad?.buttons || []);
+  teatro.espera = suelta.length > 0; // los botones que aún aprietas no deshacen ni esculpen al volver
+  toast('De vuelta a la plastilina', 2000);
+} });
+function abrirTeatro() {
+  if (!renderer.xr.isPresenting) { toast('El teatro es para dentro de las gafas: entra en VR y vuelve a tocarlo', 5000); return; }
+  if (xr.stroking) { endStroke(); xr.stroking = false; }
+  teatro.verModelo = model.visible;
+  model.visible = false;
+  panel3d.visible = false;
+  const cam = renderer.xr.getCamera();
+  teatro.abrir(cam.getWorldPosition(new THREE.Vector3()), cam.getWorldQuaternion(new THREE.Quaternion()));
+}
+// Cada imagen: devuelve true si el teatro se queda con los mandos (no se esculpe ni se abren menús).
+function teatroFrame(left, right, dt) {
+  const gp = (c) => c?.userData.src?.gamepad;
+  if (!teatro.on) {
+    if (!teatro.espera) return false;
+    teatro.espera = [left, right].some((c) => gp(c)?.buttons.some((b) => b.pressed));
+    return teatro.espera;
+  }
+  cursor.visible = ray.visible = rope.visible = panel3d.visible = false;
+  teatro.frame({ L: { c: left, gp: gp(left) }, R: { c: right, gp: gp(right) } }, dt);
+  // con el muñeco en la mano, el mando no se dibuja encima
+  for (const m of Object.values(teatro.munecos)) {
+    const lado = m.mano && ((m.mano === 'L') !== zurdo ? 'left' : 'right');
+    if (lado && rigs[lado]) rigs[lado].group.visible = false;
+  }
+  return true;
+}
 
 // Menú de las gafas: la flor.
 const flower = new Flower((id) => label(id));
@@ -4786,7 +4946,7 @@ let panelPage = 'main'; // 'main' = las pestañas; si no, una página abierta en
 // PANEL_PAD: el borde de la paleta, por fuera de los bloques (en píxeles de maqueta).
 const PANEL_PAD = 46, PAD_W = PANEL_W * (PANEL_PAD / CW), PAD_H = PANEL_H * (PANEL_PAD / CH);
 const panel = new CanvasPanel(CW, CH, buildPanel, 1.4, PANEL_PAD);
-iconListeners.add(() => drawPanel());
+iconListeners.add(() => { panel.invalidate(); drawPanel(); });
 panel.onFeel = (kind, w, v) => {
   if (kind === 'hover') return sfx.play('tick', { vol: 0.8, semi: PENTATONIC[Math.abs(Math.round(w.x + w.y)) % 5], pan: -0.2 });
   // Deslizador: un tic suave que sube de tono con el valor, siempre el mismo (no a lo loco).
@@ -4906,7 +5066,7 @@ function wheelPointer(uv, down) {
 }
 // Las letras van con la app; el lienzo no las coge solo, hay que pedirlas antes de dibujar.
 Promise.all(['500 30px Kanit', '600 30px Kanit', '700 30px Mali'].map((f) => document.fonts.load(f, 'Aก')))
-  .then(() => { if (panel3d.visible) drawPanel(); }, () => {});
+  .then(() => { panel.invalidate(); drawPanel(); }, () => {});
 
 // Bloque de color: agrupa lo que va junto. Azul: el pincel. Papel: color y capas. Rojo: la obra. Negro: lo técnico.
 const panelBlock = (y, h, color) => ({ type: 'block', x: 8, y, w: PW - 16, h, color });
@@ -4945,9 +5105,9 @@ function buildPanel() {
   held.forEach((list, pane) => put(list || PANEL_TAB_PAGES[panelTab[pane]](), pane));
   // Pestañas, encima de cada columna. Pulsar una cierra la página que hubiera abierta en esa columna.
   PANEL_TABS.forEach((tabs, pane) => {
-    const room = PW - 16 - (pane ? 110 + 130 + 100 + 24 : 150 + 8), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
+    const room = PW - 16 - (pane ? 104 + 138 + 16 : 104 + 112 + 16), tw = (room - 8 * (tabs.length - 1)) / tabs.length;
     tabs.forEach(([id, name, color], i) => W.push({
-      type: 'tab', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color: CERA[color],
+      type: 'tab', group: 'tabs', x: pane * PW + 8 + i * (tw + 8), y: 8, w: tw, h: TAB_H - 8, label: name, color: CERA[color],
       active: () => (panelTab[pane] === id || (id === 'shapes' && panelTab[pane] === 'text')) && !held[pane],
       onClick: () => {
         panelTab[pane] = id;
@@ -4960,13 +5120,13 @@ function buildPanel() {
     }));
   });
   // El piloto del Mac: verde = conectado (A Blender llega al momento), rojo = sin Mac (va a la cola).
-  W.push({ type: 'button', x: PW - 8 - 150, y: 10, w: 150, h: TAB_H - 16, size: 22, plain: true, label: 'Mac', dot: server.ok ? '#4CC46A' : '#E5534B',
+  W.push({ type: 'button', x: PW - 8 - 104, y: 10, w: 104, h: TAB_H - 16, size: 22, plain: true, label: 'Mac', dot: server.ok ? '#4CC46A' : '#E5534B',
     active: () => panelPage === 'mac', onClick: () => { macEdit = null; panelPage = panelPage === 'mac' ? 'main' : 'mac'; drawPanel(); } });
-  // Arriba a la derecha, tres botones con dibujo: foto, menú sencillo y fijar el panel.
+  // La foto, al lado del Mac; arriba a la derecha, menú sencillo y fijar el panel.
   const bh = TAB_H - 16, bx = CW - 8;
-  W.push({ type: 'button', x: bx - 110, y: 10, w: 110, h: bh, size: 21, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
-  W.push({ type: 'button', x: bx - 110 - 8 - 130, y: 10, w: 130, h: bh, size: 21, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
-  W.push({ type: 'button', x: bx - 110 - 8 - 130 - 8 - 100, y: 10, w: 100, h: bh, size: 21, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
+  W.push({ type: 'button', x: PW - 8 - 104 - 8 - 112, y: 10, w: 112, h: bh, size: 22, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
+  W.push({ type: 'button', x: bx - 104, y: 10, w: 104, h: bh, size: 22, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
+  W.push({ type: 'button', x: bx - 104 - 8 - 138, y: 10, w: 138, h: bh, size: 22, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
   return W;
 }
 // El panel sencillo: solo la mitad izquierda del panel (la otra queda transparente y no se puede tocar).
@@ -5052,8 +5212,8 @@ const FAV_ICON = { add: 'add', remove: 'remove', inflate: 'inflate', flatten: 'f
   smooth: 'tool-dedo', sym: 'sym', 'sym:lathe': 'sym-lathe', text: 'text', shapes: 'shape-sphere', 'page:sellos': 'star', 'page:material': 'palette',
   'tool:palillo': 'tool-palillo', 'tool:cuter': 'tool-cuter', 'tool:cuchara': 'tool-cuchara', 'tool:dedo': 'tool-dedo', 'tool:rodillo': 'tool-rodillo', 'tool:espatula': 'tool-espatula' };
 const FAV = {
-  ...Object.fromEntries(TOOL_KEYS.map((k) => [k, { label: () => ({ move: 'Mover', grab: 'Arrastrar', smooth: 'Suaviz.' }[k] || label(k)), go: () => choose(k), on: () => state.tool === k && !clayTool }])),
-  ...Object.fromEntries(['tool:palillo', 'tool:cuter', 'tool:cuchara', 'tool:dedo', 'tool:rodillo', 'tool:espatula'].map((k) => [k, { label: () => label(k), go: () => choose(k), on: () => clayTool === k }])),
+  ...Object.fromEntries(TOOL_KEYS.map((k) => [k, { label: () => ({ move: 'Mover', grab: 'Arrastrar', smooth: 'Suavizar' }[k] || label(k)), go: () => choose(k), on: () => state.tool === k && !clayTool }])),
+  ...Object.fromEntries(['tool:palillo', 'tool:cuter', 'tool:cuchara', 'tool:dedo', 'tool:rodillo', 'tool:espatula'].map((k) => [k, { label: () => (k === 'tool:dedo' ? 'Dedo' : label(k)), go: () => choose(k), on: () => clayTool === k }])),
   sym: { label: () => 'Simetría', go: () => choose('sym'), on: () => symOn() },
   'sym:lathe': { label: () => 'Torno', go: () => choose('sym:lathe'), on: () => state.lathe },
   'stroke:sens': { label: () => 'Presión', go: () => choose('stroke:sens'), on: () => state.sens },
@@ -5129,8 +5289,8 @@ function buildBrushTab() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 548, CERA.blue));
-  W.push({ type: 'label', x: M, y: 54, head: true, text: label(activeTool()) + (state.invert ? ' ' + t('(invertido)') : ''), size: 50, max: IW * 0.55 });
-  W.push({ type: 'label', x: PW - M, y: 54, text: infoText(), align: 'right', size: 22, max: IW * 0.43 });
+  W.push({ type: 'label', x: M, y: 54, head: true, text: label(activeTool()) + (state.invert ? ' ' + t('(invertido)') : ''), size: 50, max: IW - 270 });
+  W.push({ type: 'button', x: PW - M - 250, y: 22, w: 250, h: 60, label: 'Más del pincel ▸', size: 26, onClick: () => { panelPage = 'pincel'; drawPanel(); } });
   W.push({
     type: 'slider', x: M, y: 128, w: IW, h: 30, label: 'Tamaño',
     get: () => radiusToT(state.radius), set: (t) => (state.radius = tToRadius(t)),
@@ -5141,31 +5301,31 @@ function buildBrushTab() {
     get: () => (state.strength - 0.05) / 0.95, set: (t) => (state.strength = 0.05 + t * 0.95),
     text: () => Math.round(state.strength * 100) + '%',
   });
-  W.push({ type: 'label', x: M, y: 280, size: 22, text: 'Lo que más usas' });
   const fw = (IW - 4 * 8) / 5;
   favorites.forEach((k, i) => W.push({
-    type: 'button', x: M + (i % 5) * (fw + 8), y: 300 + Math.floor(i / 5) * 68, w: fw, h: 58, size: 22, group: 'fav',
+    type: 'button', x: M + (i % 5) * (fw + 8), y: 264 + Math.floor(i / 5) * 106, w: fw, h: 96, size: 24, group: 'fav',
     label: FAV[k].label(), icon: FAV_ICON[k], plain: true, active: () => FAV[k].on?.() || false, onClick: FAV[k].go,
   }));
-  const tw2 = (IW - 10) / 2;
-  W.push({ type: 'button', x: M, y: 450, w: tw2, h: 64, label: 'Más del pincel ▸', size: 26, onClick: () => { panelPage = 'pincel'; drawPanel(); } });
-  W.push({ type: 'button', x: M + tw2 + 10, y: 450, w: tw2, h: 64, label: 'Tamaño normal', size: 26, onClick: () => { noteUse('escala'); resetScale(); } });
+  // Deshacer y rehacer, siempre a la vista: es lo primero que busca quien empieza.
+  const tw3 = (IW - 20) / 3;
+  [['Deshacer', 'undo', undo], ['Rehacer', 'redo', redo], ['Tamaño normal', null, () => { noteUse('escala'); resetScale(); }]].forEach(([l, icon, go], i) => W.push({
+    type: 'button', x: M + i * (tw3 + 10), y: 488, w: tw3, h: 62, label: l, icon, size: 25, plain: true, group: 'hist', onClick: go }));
   // Al terminar: Foto PNG, bien grande, para mandar el modelo al mapping sin buscar en los menús.
   // La foto PNG va solo en el botón amarillo fijo de debajo del panel (pedido el 2026-11-27).
   // Calidad del pincel (resolución de la capa), siempre a la vista: − grande, el número, + grande.
   if (!state.lathe && !tut?.active) {
-    W.push({ type: 'label', x: M, y: 552, size: 24, text: 'Calidad del pincel' });
-    W.push({ type: 'button', x: M, y: 574, w: 170, h: 96, size: 56, plain: true, label: '−', onClick: () => choose('resDown') });
-    W.push({ type: 'button', x: PW - M - 170, y: 574, w: 170, h: 96, size: 56, plain: true, label: '+', onClick: () => choose('resUp') });
-    W.push({ type: 'label', x: PW / 2, y: 610, size: 46, head: true, align: 'center', text: active.grid.res + '³' });
-    W.push({ type: 'label', x: PW / 2, y: 652, size: 21, align: 'center', text: active.grid.res >= 512 ? 'mucho detalle (más lento)' : active.grid.res >= 256 ? 'detalle' : 'rápido' });
+    W.push({ type: 'label', x: M, y: 582, size: 24, text: 'Calidad del pincel' });
+    W.push({ type: 'button', x: M + 250, y: 578, w: 110, h: 88, size: 56, plain: true, label: '−', onClick: () => choose('resDown') });
+    W.push({ type: 'button', x: PW - M - 110, y: 578, w: 110, h: 88, size: 56, plain: true, label: '+', onClick: () => choose('resUp') });
+    W.push({ type: 'label', x: M + 477, y: 622, size: 46, head: true, align: 'center', text: active.grid.res + '³' });
+    W.push({ type: 'label', x: M, y: 616, size: 22, wrap: 230, text: active.grid.res >= 512 ? 'mucho detalle (más lento)' : active.grid.res >= 256 ? 'detalle' : 'rápido' });
   }
   if (state.lathe) {
-    W.push({ type: 'slider', x: M, y: 590, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
+    W.push({ type: 'slider', x: M, y: 616, w: IW, h: 28, label: 'Velocidad del torno', get: () => state.latheSpeed / 1.5, set: (v) => (state.latheSpeed = Math.max(0.05, v * 1.5)), text: () => Math.round(state.latheSpeed * 60) + ' rpm' });
   } else if (tut?.active) {
     const bw = (IW - 10) / 2;
-    W.push({ type: 'button', x: M, y: 574, w: bw, h: 54, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
-    W.push({ type: 'button', x: M + bw + 10, y: 574, w: bw, h: 54, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
+    W.push({ type: 'button', x: M, y: 590, w: bw, h: 62, label: 'Saltar paso', size: 24, group: 'tut', onClick: () => { tut.next(); drawPanel(); } });
+    W.push({ type: 'button', x: M + bw + 10, y: 590, w: bw, h: 62, label: 'Salir del recorrido', size: 24, group: 'tut', onClick: () => { tut.stop(); drawPanel(); } });
   }
   return W;
 }
@@ -5269,9 +5429,9 @@ function buildColorTab() {
   layers.slice(first, first + LAYER_ROWS).forEach((L, i) => {
     const y = yl + 36 + i * 60;
     W.push({ type: 'button', x: M, y, w: IW - 96, h: 50, label: `${L.name}  ·  ${L.frames.length > 1 ? t('{0} fot.', L.frames.length) : L.grid.res + '³'}${L.remesh ? '  ⊞' : ''}`, plain: true,
-      dot: L.color, size: 22, active: () => L === active, onClick: () => setActive(L) });
+      dot: L.color, size: 24, active: () => L === active, onClick: () => setActive(L) });
     // El círculo de color elige la capa para unirla; se puede pulsar con holgura.
-    W.push({ type: 'swatch', x: M + 3, y: y + 1, w: 48, h: 48, color: L.color, active: () => mergePick.has(L), onClick: () => pickForMerge(L) });
+    W.push({ type: 'swatch', x: M + 6, y: y + 5, w: 40, h: 40, color: L.color, active: () => mergePick.has(L), onClick: () => pickForMerge(L) });
     W.push({ type: 'button', x: PW - M - 84, y, w: 84, h: 50, label: L.visible ? 'Ver' : '—', size: 20,
       onClick: () => { L.visible = !L.visible; updateHud(); live.structure(); } });
   });
@@ -5287,16 +5447,16 @@ function buildObraTab() {
   const W = [];
   const M = 32, IW = PW - 2 * M;
   W.push(panelBlock(8, 684, CERA.red));
-  W.push({ type: 'label', x: M, y: 48, head: true, text: t('OBRA: {0}', obraName()) + (obraDirty() ? ' •' : ''), size: 30, max: IW });
-  const ow = (IW - 4 * 10) / 5;
+  W.push({ type: 'label', x: M, y: 48, head: true, text: t('OBRA: {0}', obraName()), size: 30, max: IW });
+  const ow = (IW - 2 * 10) / 3, ow2 = (IW - 10) / 2;
   [['Guardar', () => saveObra()], ['Nueva', newObra], ['Importar ▸', () => { panelPage = 'importar'; drawPanel(); refreshMacRefs(); }], ['Exportar ▸', () => { exportBase(); panelPage = 'export'; drawPanel(); }], ['A Blender', () => choose('export')]]
-    .forEach(([l, f], i) => W.push({ type: 'button', x: M + i * (ow + 10), y: 80, w: ow, h: 62, label: l, size: 24, group: 'obra',
+    .forEach(([l, f], i) => W.push({ type: 'button', x: i < 2 ? M + i * (ow2 + 10) : M + (i - 2) * (ow + 10), y: i < 2 ? 80 : 160, w: i < 2 ? ow2 : ow, h: 68, label: l, size: 28, group: 'obra',
       active: () => i === 0 && obraDirty(), onClick: f }));
-  W.push({ type: 'label', x: M, y: 176, head: true, text: 'Obras en las gafas', size: 26 });
-  const list = obras.slice(0, 14), cw = (IW - 10) / 2;
-  if (!list.length) W.push({ type: 'label', x: M, y: 222, text: 'Aún no has guardado ninguna. Pulsa Guardar.', size: 24, max: IW });
+  W.push({ type: 'label', x: M, y: 264, head: true, text: 'Obras en las gafas', size: 26 });
+  const list = obras.slice(0, 12), cw = (IW - 10) / 2;
+  if (!list.length) W.push({ type: 'label', x: M, y: 310, text: 'Aún no has guardado ninguna. Pulsa Guardar.', size: 24, max: IW });
   list.forEach((o, i) => W.push({
-    type: 'button', x: M + (i % 2) * (cw + 10), y: 200 + Math.floor(i / 2) * 62, w: cw, h: 54, size: 20, plain: true,
+    type: 'button', x: M + (i % 2) * (cw + 10), y: 290 + Math.floor(i / 2) * 64, w: cw, h: 56, size: 22, plain: true,
     label: `${o.name} · ${fmtDate(o.date)}`, active: () => o.id === obraId,
     onClick: async () => { await openObra(o.id); drawPanel(); },
   }));
@@ -5328,6 +5488,7 @@ function buildTechTab() {
     type: 'button', x: M + i * (lw + 8), y: 476, w: lw, h: 56, label: name, plain: true, size: 30,
     active: () => getLang() === l, onClick: () => changeLang(l),
   }));
+  W.push({ type: 'label', x: M, y: 660, size: 22, max: IW, text: infoText() });
   W.push({ type: 'label', x: M, y: 580, size: 22, max: IW, text: 'Gatillo derecho = pulsar · stick izq. = cerrar' });
   W.push({ type: 'label', x: M, y: 620, size: 22, max: IW, text: 'Mover el panel: botón lateral derecho en una esquina' });
   return W;
@@ -5386,7 +5547,9 @@ function buildMacPage() {
     if (macEdit !== null) setMac(macEdit.includes(':') ? macEdit : macEdit + ':8443').then(drawPanel);
     macEdit = null; drawPanel();
   } });
-  W.push({ type: 'label', x: M, y: 600, size: 21, wrap: IW, text: 'En el Mac: servidor y Blender encendidos, y las gafas en la misma Wi-Fi. La primera vez abre la dirección del Mac en el navegador y acepta el aviso.' });
+  W.push({ type: 'button', x: M, y: 578, w: IW, h: 64, size: 30, plain: true, fill: CERA.yellow,
+    label: 'Teatro de marionetas', onClick: () => abrirTeatro() });
+  W.push({ type: 'label', x: M, y: 664, size: 19, wrap: IW, text: 'En el Mac: servidor y Blender encendidos, y las gafas en la misma Wi-Fi.' });
   return W;
 }
 function buildTemaPage() {
@@ -5679,11 +5842,18 @@ function changeLang(l) {
   });
 }
 
-function drawPanel() {
-  panel.draw();
-  panelTex.needsUpdate = true;
+// Pedir que se repinte. Se hace una sola vez, justo antes de dibujar la imagen, aunque lo pidan cinco
+// sitios a la vez; y con el panel cerrado no se gasta nada hasta que se abre.
+let panelDue = false, panelPaintT = 0;
+function drawPanel() { panelDue = true; }
+function paintPanel() {
+  panelDue = false;
+  panelPaintT = performance.now();
+  if (panel.draw()) {
+    panelTex.needsUpdate = true;
+    if (!SPECTATOR) sendPanelImage();
+  }
   placeHoverQuad();
-  if (!SPECTATOR) sendPanelImage();
 }
 
 const xr = {
@@ -5873,6 +6043,7 @@ function xrFrame(dt) {
   if (rayHost && ray.parent !== rayHost) rayHost.add(ray);
   const gpL = left?.userData.src.gamepad, gpR = right?.userData.src.gamepad;
   xr.gpR = gpR;
+  if (teatroFrame(left, right, dt)) return;
 
   if (xr.follow) placeWorkspace(false, dt);
   // El suelo va contigo para que no se acabe, pero sus líneas se quedan quietas en la habitación.
@@ -5884,7 +6055,7 @@ function xrFrame(dt) {
   // Manos: el agarre izquierdo mantenido mientras la derecha usa una herramienta la invierte
   // (Añadir quita, Inflar desinfla…) y entonces no agarra el modelo.
   const handInv = handL && !!gpL?.buttons[1]?.pressed && (gpR?.buttons[0]?.value || 0) > 0.08;
-  const gL = !!gpL?.buttons[1]?.pressed && !handInv, gR = !!gpR?.buttons[1]?.pressed && !xr.panelDrag && !xr.gripHover; // agarrando una esquina del panel, el modelo se queda quieto
+  let gL = !!gpL?.buttons[1]?.pressed && !handInv, gR = !!gpR?.buttons[1]?.pressed && !xr.panelDrag && !xr.gripHover; // agarrando una esquina del panel, el modelo se queda quieto
   const mode = gL && gR ? 'scale' : gL ? 'grabL' : gR ? 'grabR' : 'none';
   if (mode !== 'none') {
     xr.follow = false;
@@ -6199,7 +6370,7 @@ function xrFrame(dt) {
   else if (Math.abs(ay) > 0.2 && !gR) {
     state.radius = clampRadius(state.radius * (1 - ay * dt * 1.5));
     dialFeel('radius', state.radius, 0.025, -7);
-    drawHud3D();
+    if (panel3d.visible) drawPanel();
   }
   cursor.position.fromArray(tipL);
   cursor.scale.setScalar(state.radius);
@@ -6476,12 +6647,13 @@ const live = {
     if (!server.ok) return; // sin Mac no hace falta empaquetar la obra entera
     if (this.snapBusy) { this.snapAgain = true; return; }
     this.snapBusy = true;
-    await this.hub.sendBlob('snap', packScene());
-    this.snapBusy = false;
+    try {
+      await this.hub.sendBlob('snap', packScene());
+    } finally { this.snapBusy = false; } // si falla la red, el siguiente intento no se queda bloqueado
     if (this.snapAgain) { this.snapAgain = false; this.snapshot(); }
   },
   pose() {
-    if (!this.emitting) return;
+    if (!this.emitting || teatro.on) return; // en el teatro, la Wi-Fi es toda para el muñeco
     const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
     const tr = (o) => {
       o.updateMatrixWorld();
@@ -6736,6 +6908,23 @@ async function applyRemote(m) {
 
 // Escena completa (todas las capas) en un binario: espejo y autoguardado.
 function packScene() {
+  const { meta, parts } = sceneParts();
+  return pack(meta, parts);
+}
+// Para el autoguardado: se empaqueta a ratitos de 3 ms entre imagen e imagen. Si mientras tanto se
+// toca algo, se deja (devuelve null) y ya se guardará en el siguiente descanso.
+const respiro = () => new Promise((r) => setTimeout(r, 0));
+async function packSceneSuave() {
+  const sig = sceneSig(), { meta, parts } = sceneParts(), it = packSteps(meta, parts);
+  await respiro();
+  for (;;) {
+    if (sculpting || xr.stroking || moveOp.L || sceneSig() !== sig) return null;
+    const t0 = performance.now();
+    do { const r = it.next(); if (r.done) return r.value; } while (performance.now() - t0 < 3);
+    await respiro();
+  }
+}
+function sceneParts() {
   const meta = { active: active.id, look: state.look, bg: { id: bg.id, rot: bg.rot, show: bg.show }, layers: [], anim: { frame: anim.frame, fps: anim.fps, playing: anim.playing } };
   const parts = [];
   for (const L of layers) {
@@ -6748,11 +6937,11 @@ function packScene() {
     if (L.remesh) {
       const d = L.remesh.data;
       lm.remesh = { nv: d.positions.length, nq: d.quads.length, bake: L.remesh.bake ? L.remesh.bake.size : 0 };
-      parts.push(d.positions.slice().buffer, d.colors.slice().buffer, d.quads.slice().buffer);
+      parts.push(d.positions, d.colors, new Uint32Array(d.quads));
     }
     meta.layers.push(lm);
   }
-  return pack(meta, parts);
+  return { meta, parts };
 }
 
 let synced = false;
@@ -7279,9 +7468,10 @@ renderer.setAnimationLoop(() => {
     xrFrame(dt);
     if (hudMsgShown !== performance.now() < hudMsgUntil) {
       hudMsgShown = !hudMsgShown;
-      drawHud3D();
+      if (hudMsgShown) drawHud3D();
     }
   } else {
+    if (teatro.on) teatro.cerrar(); // has salido de VR
     controls.update();
     if (menuFlower) {
       flower.update(dt);
@@ -7330,8 +7520,20 @@ renderer.setAnimationLoop(() => {
     if (L === active) paintOnion();
     break;
   }
+  // Lo que lleva un rato quieto se junta en piezas grandes: menos órdenes de dibujo. Nunca a mitad de trazo.
+  if (!sculpting && !xr.stroking && performance.now() - frameT0 < (inXR ? 6 : 20)) for (const L of layers) if (L.visible && L.agrupar()) break;
+  // El panel, una vez por imagen como mucho; seguido (un deslizador), unas 22 veces por segundo.
+  if (panelDue && panel3d.visible && performance.now() - panelPaintT > 45) paintPanel();
+  if (inXR) nitidez();
   renderer.render(scene, camera);
 });
+// Nitidez donde hace falta: con un menú abierto se dibuja todo fino para leer bien; esculpiendo, los bordes
+// de la vista (que apenas se miran) van más sueltos y la imagen va más desahogada.
+let fovea = 0.15;
+function nitidez() {
+  const v = panel3d.visible || xr.menuOpen ? 0.1 : 0.5;
+  if (v !== fovea) renderer.xr.setFoveation(fovea = v);
+}
 
 // ---------- Autoguardado en las gafas (sin Wi-Fi no se pierde nada) ----------
 let savedSig = '';
@@ -7339,18 +7541,42 @@ const sceneSig = () => active.id + '|' + JSON.stringify(state.look) + '|' + laye
 // Cada guardado apunta su hora (escenaT) y, en VR, manda también una copia al Mac (como mucho cada 15 s).
 // Así, si las gafas pierden la pestaña al echar a la persona, al volver se recupera lo más nuevo.
 let ultimoGuardado = performance.now(), ultimaCopiaMac = 0;
-async function guardarEscena(conMac) {
-  const buf = packScene(), now = Date.now();
-  await idbSet('escena', buf);
-  await idbSet('escenaT', now);
-  await idbSet('escenaMeta', { obraId, dirty: obraDirty() });
+let guardador = null, guardaSeq = 0;
+const guardando = new Map();
+function guardarAparte(pairs, buf) {
+  if (guardador === null) {
+    try {
+      guardador = new Worker(new URL('./guardador.js', import.meta.url), { type: 'module' });
+      guardador.onmessage = (e) => { const p = guardando.get(e.data.id); guardando.delete(e.data.id); e.data.ok ? p?.resolve(e.data.back) : p?.reject(new Error(e.data.error)); };
+      guardador.onerror = (e) => { guardador = false; for (const p of guardando.values()) p.reject(new Error(e.message || 'guardador')); guardando.clear(); };
+    } catch { guardador = false; }
+  }
+  if (!guardador) return idbSetAll(pairs, 'escenaT').then(() => buf);
+  return new Promise((resolve, reject) => {
+    const id = ++guardaSeq;
+    guardando.set(id, { resolve, reject });
+    guardador.postMessage({ id, pairs, back: buf }, [buf]);
+  });
+}
+// suave: a ratitos y desde el ayudante (mientras trabajas). Sin suave, al momento (te vas o se cierra).
+// Devuelve false si se ha dejado para luego porque has seguido esculpiendo.
+async function guardarEscena(conMac, suave = false) {
+  const meta = { obraId, dirty: obraDirty() };
+  let now = Date.now(), buf = suave ? await packSceneSuave() : packScene();
+  if (!buf) return false;
+  const pairs = [['escena', buf], ['escenaT', now], ['escenaMeta', meta]];
+  if (suave) buf = await guardarAparte(pairs, buf);
+  else await idbSetAll(pairs);
   ultimoGuardado = performance.now();
   if (conMac && server.ok && !SPECTATOR) {
     ultimaCopiaMac = performance.now();
     postObra({ id: AUTO_ID, name: t('Autoguardado') }, 'escena', now, buf).catch((e) => console.warn('copia en el Mac', e));
   }
+  return true;
 }
+let autoguardando = false;
 async function autosave() {
+  if (autoguardando || microEnCurso) return;
   // En VR: tras 2,5 s sin tocar, o como mucho cada 20 s aunque se esté trabajando sin parar.
   const quieto = performance.now() - lastEdit >= (renderer.xr.isPresenting ? 2500 : 6000);
   const viejo = renderer.xr.isPresenting && performance.now() - ultimoGuardado > 20000;
@@ -7358,13 +7584,16 @@ async function autosave() {
   if (sculpting || xr.stroking || moveOp.L || layers.some((L) => L.busy) || !(quieto || viejo)) return;
   const sig = sceneSig();
   if (sig === savedSig) return;
+  autoguardando = true;
   try {
-    await guardarEscena(renderer.xr.isPresenting && performance.now() - ultimaCopiaMac > 15000);
+    // Si llevas más de un minuto sin parar ni un momento, se guarda de golpe: mejor un tirón que perder algo.
+    const suave = performance.now() - ultimoGuardado < 60000;
+    if (!await guardarEscena(renderer.xr.isPresenting && performance.now() - ultimaCopiaMac > 15000, suave)) return;
     savedSig = sig;
-    if (obrasReady) renderObras();
+    if (obrasReady && !renderer.xr.isPresenting) renderObras();
   } catch (e) {
     console.warn('autoguardado', e);
-  }
+  } finally { autoguardando = false; }
 }
 // Guardado inmediato (sin esperar a que pasen 6 s desde el último toque): al salir de la VR,
 // al abrir el menú de Meta, al ocultar la pestaña o al cerrar la página.
@@ -7489,8 +7718,9 @@ async function autoCopy() {
   const sig = sceneSig();
   if (sig === autoSig || !obraDirty()) return;
   try {
-    const date = Date.now();
-    await postObra({ id: AUTO_ID, name: t('Autoguardado') }, 'escena', date, packScene());
+    const date = Date.now(), buf = await packSceneSuave();
+    if (!buf) return;
+    await postObra({ id: AUTO_ID, name: t('Autoguardado') }, 'escena', date, buf);
     autoSig = sig;
   } catch (e) {
     console.warn('autoguardado en el Mac', e);
@@ -7925,5 +8155,5 @@ if (!SPECTATOR) {
 buildFavRow();
 updateHud();
 applyTema(tema, false);
-window.__miMedium = { hoverQuad, placeHoverQuad, get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { paintPanel, setSencillo, packSceneSuave, guardarEscena, sceneSig, setWire: (v) => { state.wire = v; layers.forEach((L) => L.setWire(v)); }, hoverQuad, placeHoverQuad, get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };
