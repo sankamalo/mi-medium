@@ -298,6 +298,9 @@ export function createWebcam(ctx) {
     showCtrls: false,
     poses: [],
     vertical: false, // perfil para redes: 9:16
+    aspecto: 9 / 16, // ancho entre alto del trozo de vídeo que se usa en vertical
+    sufijo: '',
+    solo: false, // si cuadra bien, la calibración se acepta sola (con el casco puesto no llegas al Mac)
     calibrating: false,
     cropX: store.get('plastilinaCrop', 0.5), // qué parte del vídeo se queda en vertical (0 = izquierda)
     follow: store.get('plastilinaFollow', true), // en vertical, el recorte sigue al casco
@@ -375,13 +378,18 @@ export function createWebcam(ctx) {
     rig.applyCamera();
   };
 
+  // Tamaño del trozo de vídeo que se ve en vertical; si la cámara ya está de pie, se recorta de alto.
+  rig.trozo = () => {
+    const [w, h] = rig.size(), cw = Math.min(w, h * rig.aspecto);
+    return { cw, ch: Math.min(h, cw / rig.aspecto) };
+  };
   // El recorte mueve vídeo y escultura a la vez, sin tocar la calibración.
   rig.frame = () => {
     const [w, h] = rig.size(), tex = rig.texture;
     if (rig.vertical && !rig.calibrating) {
-      const cw = (h * 9) / 16, x = (w - cw) * rig.cropX;
-      camera.setViewOffset(w, h, x, 0, cw, h);
-      if (tex) { tex.repeat.set(cw / w, 1); tex.offset.set(x / w, 0); }
+      const { cw, ch } = rig.trozo(), x = (w - cw) * rig.cropX, y = (h - ch) / 2;
+      camera.setViewOffset(w, h, x, y, cw, ch);
+      if (tex) { tex.repeat.set(cw / w, ch / h); tex.offset.set(x / w, y / h); }
     } else {
       camera.clearViewOffset();
       if (tex) { tex.repeat.set(1, 1); tex.offset.set(0, 0); }
@@ -403,7 +411,8 @@ export function createWebcam(ctx) {
   let followGoal = null;
   rig.followPose = (pose, dt) => {
     if (!rig.follow || !rig.vertical || rig.calibrating || !rig.calib || !pose) return;
-    const [w, h] = rig.size(), cw = (h * 9) / 16;
+    const [w, h] = rig.size(), { cw } = rig.trozo();
+    if (w - cw < 1) return;
     camera.updateMatrixWorld();
     const f = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
     const column = (a) => { // columna del vídeo donde cae un punto
@@ -589,8 +598,9 @@ export function createWebcam(ctx) {
       await sleep(30);
       const c = samples.length >= 60 && poses.length >= 2 ? solveCamera(samples, poses, w, h, rig.delay) : null;
       beep(880, 0.25);
-      notify('Listo: mira el Mac', null, true);
       const fine = c && c.error < 0.04 * h && c.good > 0.5;
+      const sola = rig.solo && fine && c.error < 0.015 * h;
+      notify(sola ? 'Cámara lista' : 'Listo: mira el Mac', null, true);
       console.info('calibración', { muestras: samples.length, poses: poses.length, ...(c || {}) });
       if (fine) {
         good = c;
@@ -599,7 +609,7 @@ export function createWebcam(ctx) {
         rig.delay = c.delay;
         rig.applyCamera();
       }
-      const use = await ui.ask(fine
+      const use = sola || await ui.ask(fine
         ? t('Mira los mandos virtuales: ¿caen sobre los reales?') + `<br><small>${t('Error: {0} px · lente {1}° · cámara a {2} m · retraso {3} ms', c.error.toFixed(0), c.fov.toFixed(0), c.distance.toFixed(2), c.delay)}</small>`
         : t('No cuadra: hace falta más luz y mover más las manos delante de la cámara.') +
           (good ? `<br><small>${t('Puedes quedarte con la anterior, que es la que ves ahora.')}</small>` : ''), !!good);
@@ -635,7 +645,7 @@ export function createWebcam(ctx) {
     const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
     const d = new Date(), z = (n) => String(n).padStart(2, '0');
-    const name = `plastilina_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${rig.vertical ? '_vertical' : ''}.${ext}`;
+    const name = `plastilina_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${rig.sufijo || (rig.vertical ? '_vertical' : '')}.${ext}`;
     const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 16e6 });
     const rec = { mr, name, part: 0, chain: Promise.resolve(), local: [], failed: false, bytes: 0, t0: performance.now(), micStream };
     // Cada trozo se manda al Mac en orden; si el servidor no responde, se guarda en memoria.
@@ -659,7 +669,8 @@ export function createWebcam(ctx) {
   };
   rig.stopRecord = () => new Promise((resolve) => {
     const rec = rig.rec;
-    if (!rec) return resolve(null);
+    if (!rec || rec.parando) return resolve(null);
+    rec.parando = true;
     rec.mr.onstop = async () => {
       await rec.chain;
       rec.mr.stream.getTracks().forEach((t) => t.kind === 'audio' && t.stop());

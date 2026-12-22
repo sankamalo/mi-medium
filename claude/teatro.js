@@ -4,14 +4,15 @@
 // pinta pegado a tu mano en la misma imagen en que la mueves (no espera a nadie), y se le dice a
 // Blender dónde lo tienes. Solo el balanceo de brazos y piernas llega de allí.
 //
-//   Agarre (botón del lado): coger · Gatillo: boca · Palanca ↑/↓: contento/triste
-//   A: grabar y parar · B: cambiar de cámara · X: ver la toma · Y: salir
+//   Agarre (botón del lado): coger · Gatillo: boca · Palanca ←/→: girarlo · ↑/↓: contento/triste
+//   A: grabar y parar (al parar se ve la toma sola) · B: cambiar de cámara; viendo la toma, hacer el vídeo
+//   X: ver la toma o volver a actuar · Y: salir
 import * as THREE from 'three';
 import { API, fetchBlob, unpack } from './live.js';
 
 const CAPA = 5; // lo que ve la cámara del reel (y nada más)
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), M4 = () => new THREE.Matrix4();
-const UNO = new THREE.Vector3(1, 1, 1);
+const UNO = new THREE.Vector3(1, 1, 1), EJE_Z = new THREE.Vector3(0, 0, 1);
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
 // ---------- El canal directo con Blender (se abre una vez y se queda abierto) ----------
@@ -319,6 +320,7 @@ export class Teatro {
     const t = this.tmp;
     m.mano = k;
     m.t = 0;
+    m.giro = 0;
     // el muñeco viene a tu mano con el giro que tenía: a partir de ahí es tu muñeca la que manda
     this.bl.getWorldQuaternion(t.qa);
     c.matrixWorld.decompose(t.p, t.q, t.s);
@@ -354,7 +356,7 @@ export class Teatro {
     else {
       const clic = (k, x) => ahora[k][x] && !antes[k]?.[x];
       if (clic('R', 'a')) { this.canal.aviso({ t: 'grabar' }); this.pulso(mandos.R?.gp, 0.9, 80); }
-      if (clic('R', 'b')) { this.canal.aviso({ t: 'camara', d: 1 }); this.pulso(mandos.R?.gp, 0.5, 30); }
+      if (clic('R', 'b')) { this.canal.aviso(this.e?.ver ? { t: 'video' } : { t: 'camara', d: 1 }); this.pulso(mandos.R?.gp, 0.5, 30); }
       if (clic('L', 'a')) { this.canal.aviso({ t: 'ver' }); this.pulso(mandos.L?.gp, 0.5, 30); }
       if (clic('L', 'b')) { this.prev = ahora; this.cerrar(); return; }
     }
@@ -372,23 +374,43 @@ export class Teatro {
         t.a.copy(m.off.p).applyQuaternion(t.q).add(t.p);              // centro del cuerpo, en el mundo
         this.bl.getWorldQuaternion(t.qa).invert();
         m.raiz.q.copy(t.qa).multiply(t.q).multiply(m.off.q).normalize(); // giro, en Blender
+        // la palanca a los lados lo pone de perfil al momento; al soltarla, vuelve a mirarte
+        const gx = gp?.axes?.[2] || 0, va = Math.abs(gx) > 0.2 ? gx * 1.6 : 0;
+        m.giro += (va - m.giro) * (1 - Math.exp(-dt / 0.055));
+        m.raiz.q.multiply(t.qb.setFromAxisAngle(EJE_Z, m.giro));
         this.bl.worldToLocal(t.a);
         m.raiz.p.copy(m.centro).applyQuaternion(m.raiz.q).multiplyScalar(-m.raiz.e).add(t.a);
         const otra = lista.length === 1 ? ahora[m.mano === 'R' ? 'L' : 'R'].t : 0;
         m.boca = Math.min(1, Math.max(ahora[m.mano].t, otra));
         const y = gp?.axes?.[3] || 0;
-        m.animo = Math.abs(y) > 0.15 ? -y : 0;
+        m.animo = Math.abs(y) > 0.3 && Math.abs(y) > Math.abs(gx) ? -y : 0;
         const p = m.raiz.p, q = m.raiz.q;
         h[id] = { g: [r4(p.x), r4(p.y), r4(p.z), r4(q.x), r4(q.y), r4(q.z), r4(q.w)], b: r4(m.boca), e: r4(m.animo) };
       } else if (viendo && m.mano) { m.raiz.p.lerp(m.raiz.p1, 0.5); m.raiz.q.slerp(m.raiz.q1, 0.5); }
       m.pinta(dt, this.e?.boca === 'GATILLO' && !viendo);
       m.mat.emissive.setHex(m === cerca && !m.mano ? 0x2a2416 : 0);
     }
-    this.canal.estado({ t: 'te', h });
+    this.canal.estado({ t: 'te', h, c: this.mandos(mandos), k: r4(this.k) });
     this.aro.visible = !!cerca;
     if (cerca) { this.g.worldToLocal(this.sitio(cerca, this.aro.position)); this.aro.position.y = 0.004; }
     this.carteles(fresco, lista.length);
     this.monitorea(fresco);
+  }
+
+  // Dónde está cada mando de verdad y qué dedos aprietas, en las medidas de Blender: es la mano del vídeo.
+  mandos(mandos) {
+    const t = this.tmp, out = {};
+    this.bl.getWorldQuaternion(t.qa).invert();
+    for (const k of ['R', 'L']) {
+      const { c, r, l, gp } = mandos[k] || {};
+      if (!c || !gp) continue;
+      (r || c).matrixWorld.decompose(t.p, t.q, t.s);
+      this.bl.worldToLocal(t.p);
+      t.q.premultiply(t.qa).normalize();
+      const b = gp.buttons, x = gp.axes;
+      out[l || k] = [t.p.x, t.p.y, t.p.z, t.q.x, t.q.y, t.q.z, t.q.w, b[0]?.value || 0, x?.[2] || 0, x?.[3] || 0, +!!b[4]?.pressed, +!!b[5]?.pressed].map(r4);
+    }
+    return out;
   }
 
   pulso(gp, f, ms) { gp?.hapticActuators?.[0]?.pulse?.(f, ms); }
@@ -403,7 +425,7 @@ export class Teatro {
       x.fillStyle = '#fff'; x.textAlign = 'center'; x.font = `600 36px ${LETRA}`;
       ['Aquí verás', 'lo que ve', 'la cámara'].forEach((s, i) => x.fillText(s, w / 2, 230 + i * 46));
       x.font = `400 27px ${LETRA}`; x.fillStyle = '#d9d3e6';
-      ['En Blender:', 'Plastilina ›', 'Reels › Montar', 'el plató'].forEach((s, i) => x.fillText(s, w / 2, 410 + i * 38));
+      ['Pulsa B', 'y se monta', 'el plató'].forEach((s, i) => x.fillText(s, w / 2, 410 + i * 38));
     });
     this.rotulo.dibuja(cam ? cam.n + '|' + this.e.rec : 'no', (x, w, h) => {
       caja(x, 0, 6, w, h - 16, 26, cam && this.e.rec ? '#e5483f' : '#23202b');
@@ -415,7 +437,13 @@ export class Teatro {
     if (!cam || this.nMon % 3) return;
     const c = this.camReel;
     c.position.fromArray(cam.p); c.quaternion.fromArray(cam.q);
-    if (Math.abs(c.fov - cam.f) > 0.01) { c.fov = cam.f; c.updateProjectionMatrix(); }
+    const a = cam.a || 16 / 9; // alto entre ancho: en pantalla partida el muñeco ocupa la parte de arriba
+    if (Math.abs(c.fov - cam.f) > 0.01 || Math.abs(c.aspect * a - 1) > 0.01) {
+      c.fov = cam.f; c.aspect = 1 / a; c.updateProjectionMatrix();
+      const e = a / (16 / 9);
+      this.pantalla.scale.y = e; this.marco.scale.y = (0.355 - 0.338 * (1 - e)) / 0.355;
+      this.rotulo.m.position.y = 0.169 * e + 0.036;
+    }
     if (this.e.fondo) { this.fondo.setRGB(...this.e.fondo); this.sueloReel.material.color.copy(this.fondo); }
     c.updateMatrixWorld(true);
     const xr = r.xr.enabled, rt = r.getRenderTarget(), bg = this.scene.background, som = r.shadowMap.autoUpdate;
@@ -440,7 +468,9 @@ export class Teatro {
     else if (!e) [txt, sub] = ['Blender está ocupado…', 'Vuelve enseguida'];
     else if (e.cu) [txt, color] = [String(e.cu), '#f2a51e'];
     else if (e.rec) [txt, color] = [`● GRABANDO  ${Math.floor(e.seg / 60)}:${String(Math.floor(e.seg % 60)).padStart(2, '0')}`, '#e5483f'];
-    else if (e.ver) [txt, sub, color] = ['Viendo tu toma', 'X: volver a actuar', '#3f7fe0'];
+    else if (e.vid?.[0] === 2) [txt, sub, color] = ['¡Vídeo listo!', 'Está en el Mac, para compartir', '#2fa37a'];
+    else if (e.vid?.[0] === 3) [txt, sub, color] = ['El vídeo no ha salido', 'Mira Blender en el Mac', '#e5483f'];
+    else if (e.ver) [txt, sub, color] = e.vid?.[0] === 1 ? [`Haciendo el vídeo ${Math.round(e.vid[1] * 100)} %`, 'X: volver a actuar mientras', '#3f7fe0'] : ['¿Te gusta?', 'B: hacer el vídeo · A: otra vez', '#3f7fe0'];
     else if (!coge) [txt, sub] = ['Aprieta el botón del lado', 'y el muñeco viene a tu mano'];
     this.grande.m.visible = !!txt;
     this.grande.dibuja(txt + '|' + sub, (x, w, h) => {
@@ -451,11 +481,11 @@ export class Teatro {
       x.font = `400 ${sub.length > 44 ? 27 : 38}px ${LETRA}`; x.fillText(sub, w / 2, 218);
     });
     const voz = e?.boca === 'VOZ', cara = e?.boca === 'CARA', tomas = e?.tomas || 0, nv = Math.round(Math.max(0, e?.nv ?? 0) * 8);
-    this.botones.dibuja([voz, cara, tomas, !!e?.rec, !!e?.ver, voz || cara ? nv : 0, e?.nv < 0].join(), (x, w, h) => {
+    this.botones.dibuja([voz, cara, tomas, !!e?.rec, !!e?.ver, e?.vid?.[0] === 1 ? Math.round(e.vid[1] * 20) : -1, voz || cara ? nv : 0, e?.nv < 0].join(), (x, w, h) => {
       caja(x, 0, 0, w, h, 44, '#fffaf0');
       const fila = (y, tecla, tcol, titulo, sub2) => {
         caja(x, 28, y, 150, 104, 34, tcol);
-        x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = `700 ${tecla.length > 1 ? 34 : 62}px ${LETRA}`;
+        x.textAlign = 'center'; x.fillStyle = '#fff'; x.font = `700 ${tecla.length > 5 ? 29 : tecla.length > 1 ? 34 : 62}px ${LETRA}`;
         x.fillText(tecla, 103, y + (tecla.length > 1 ? 64 : 74));
         x.textAlign = 'left'; x.fillStyle = '#23202b'; x.font = `600 44px ${LETRA}`; x.fillText(titulo, 204, y + 48);
         x.fillStyle = '#7a7288'; x.font = `400 29px ${LETRA}`; x.fillText(sub2, 204, y + 88);
@@ -465,9 +495,9 @@ export class Teatro {
         fila(152, voz ? 'VOZ' : 'CARA', '#e8709a', voz ? 'Habla: mueve la boca' : 'Tu cara: la boca', e?.nv < 0 ? 'el Mac no te oye aún' : '');
         if (!(e?.nv < 0)) for (let i = 0; i < 8; i++) caja(x, 206 + i * 44, 220, 36, 24, 8, i < nv ? '#4cc46a' : '#e6dfd2');
       } else fila(152, 'GATILLO', '#e8709a', 'Abrir la boca', 'poco o mucho');
-      fila(276, '↑↓', '#f2a51e', 'Contento o triste', 'la palanca, al cogerlo');
-      fila(400, 'A', '#e5483f', e?.rec ? 'Parar de grabar' : 'Grabar', e?.rec ? 'y guardar la toma' : 'cuenta 3, 2, 1');
-      fila(524, 'B', '#3f7fe0', 'Cambiar de cámara', 'también grabando');
+      fila(276, 'PALANCA', '#f2a51e', 'Lados: girarlo', 'arriba contento, abajo triste');
+      fila(400, 'A', '#e5483f', e?.rec ? 'Parar de grabar' : e?.ver ? 'Grabar otra vez' : 'Grabar', e?.rec ? 'y verla' : 'cuenta 3, 2, 1');
+      fila(524, 'B', '#3f7fe0', e?.ver ? 'Hacer el vídeo' : 'Cambiar de cámara', e?.vid?.[0] === 1 ? `haciéndolo: ${Math.round(e.vid[1] * 20) * 5} %` : e?.ver ? 'para compartir' : 'también grabando');
       fila(648, 'X', '#2fa37a', e?.ver ? 'Volver a actuar' : 'Ver la toma', tomas ? `tienes ${tomas}` : 'aún no hay ninguna');
       fila(772, 'Y', '#6f6a7d', 'Salir', 'volver a la plastilina');
     });

@@ -23,6 +23,7 @@ import { looksBlack, findSheet, flattenSheet } from './hoja.js';
 import { Tutorial } from './tutorial.js';
 import { HandRig, handGlow, FINGER_COLORS, lado } from './manosxr.js';
 import { Teatro } from './teatro.js';
+import { createProceso, ASPECTO_CAM } from './proceso.js';
 import { parsePiece, PIECE_TYPES, meshField } from './pieza.js';
 
 // Por encima de 512 (pedido el 2026-12-03 para el premio Drago): más finos, más pesados.
@@ -4307,7 +4308,9 @@ function teatroFrame(left, right, dt) {
     return teatro.espera;
   }
   cursor.visible = ray.visible = rope.visible = panel3d.visible = false;
-  teatro.frame({ L: { c: left, gp: gp(left) }, R: { c: right, gp: gp(right) } }, dt);
+  // r: el mando de verdad (en la mano que sea), para que en el vídeo salga tu mano moviéndose igual
+  const de = (c) => { const l = c?.userData.src?.handedness; return { c, gp: gp(c), r: rigs[l]?.group, l: l === 'left' ? 'L' : 'R' }; };
+  teatro.frame({ L: de(left), R: de(right) }, dt);
   // con el muñeco en la mano, el mando no se dibuja encima
   for (const m of Object.values(teatro.munecos)) {
     const lado = m.mano && ((m.mano === 'L') !== zurdo ? 'left' : 'right');
@@ -5078,6 +5081,19 @@ const PAGE_PANE = { export: 1, unir: 1 }; // las demás se abren en la columna i
 const PAGE_SPAN = new Set(['pincel', 'refs', 'anim']);
 let countedPage = null; // su segundo bloque va en la otra columna
 const PANEL_TAB_PAGES = { brush: buildBrushTab, tech: buildTechTab, text: buildTextTab, shapes: buildShapesTab, color: buildColorTab, anim: buildAnimTab, obra: buildObraTab };
+// Con el Mac en «Grabar proceso», el botón de la foto pasa a grabar y parar: con el casco puesto no llegas al Mac.
+const procMac = { until: 0, rec: false };
+function procesoDelMac(m) {
+  const antes = performance.now() < procMac.until, rec = !!m.rec;
+  procMac.until = m.on ? performance.now() + 9000 : 0;
+  if (antes !== !!m.on || rec !== procMac.rec) drawPanel();
+  procMac.rec = rec;
+  if (m.on) setTimeout(() => { if (procMac.until && performance.now() >= procMac.until) { procMac.until = 0; drawPanel(); } }, 9100);
+}
+function botonFoto() {
+  if (performance.now() >= procMac.until) return { icon: 'camera', label: 'Foto', onClick: () => fotoPNG() };
+  return { label: procMac.rec ? '■ Parar' : '● Grabar', fill: '#F2958B', active: () => procMac.rec, onClick: () => live.hub.send({ t: 'rec', on: !procMac.rec }) };
+}
 function buildPanel() {
   if (sencillo) return buildSencillo();
   const W = [];
@@ -5124,7 +5140,7 @@ function buildPanel() {
     active: () => panelPage === 'mac', onClick: () => { macEdit = null; panelPage = panelPage === 'mac' ? 'main' : 'mac'; drawPanel(); } });
   // La foto, al lado del Mac; arriba a la derecha, menú sencillo y fijar el panel.
   const bh = TAB_H - 16, bx = CW - 8;
-  W.push({ type: 'button', x: PW - 8 - 104 - 8 - 112, y: 10, w: 112, h: bh, size: 22, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
+  W.push({ type: 'button', x: PW - 8 - 104 - 8 - 112, y: 10, w: 112, h: bh, size: 22, plain: true, ...botonFoto() });
   W.push({ type: 'button', x: bx - 104, y: 10, w: 104, h: bh, size: 22, plain: true, label: xr.panelPinned ? 'A mano' : 'Fijar', onClick: () => pinPanel(!xr.panelPinned) });
   W.push({ type: 'button', x: bx - 104 - 8 - 138, y: 10, w: 138, h: bh, size: 22, plain: true, fill: CERA.yellow, label: 'Sencillo', icon: 'star', onClick: () => setSencillo(true) });
   return W;
@@ -5175,7 +5191,7 @@ function buildSencillo() {
     else { obraNuevaUntil = performance.now() + 3000; setTimeout(() => panel3d.visible && drawPanel(), 3050); }
     drawPanel();
   } });
-  W.push({ type: 'button', x: M + 232, y: CH - 84, w: IW - 232 - 222, h: 60, size: 24, plain: true, icon: 'camera', label: 'Foto', onClick: () => fotoPNG() });
+  W.push({ type: 'button', x: M + 232, y: CH - 84, w: IW - 232 - 222, h: 60, size: 24, plain: true, ...botonFoto() });
   W.push({ type: 'button', x: PW - M - 210, y: CH - 84, w: 210, h: 60, size: 24, plain: true, label: 'Todo el menú', icon: 'add', onClick: () => setSencillo(false) });
   return W;
 }
@@ -6844,6 +6860,7 @@ async function onLiveMessage(m) {
   if (m.t === 'rtc') return call.rx?.signal(m);
   if (!SPECTATOR) {
     if (m.t === 'hello' && live.emitting && !live.snapBusy) { live.snapshot(); sendPanelImage(true); }
+    if (m.t === 'proc') return procesoDelMac(m);
     // La calibración de la webcam se sigue desde dentro de las gafas.
     if (m.t === 'cal' && live.emitting) {
       if (m.key) toast(t(m.key, ...(m.args || [])), 6000);
@@ -6853,6 +6870,7 @@ async function onLiveMessage(m) {
   }
   if (m.t === 'p') { spectatorPose(m); return; }
   if (m.t === 'pimg') { specPanelImage(m.d); return; }
+  if (m.t === 'rec') { if (proceso.on && !!m.on !== !!webcam.rec) toggleRecord(); return; }
   inbox.push(m);
   if (inboxBusy) return;
   inboxBusy = true;
@@ -7022,6 +7040,7 @@ const BGS = { oscuro: 0x15171c, croma: 0x00ff00, blanco: 0xf4f4f2, negro: 0x0000
 // Cámara externa (webcam o iPhone) con la escultura encima; ver camara.js.
 const webcam = SPECTATOR ? createWebcam({ renderer, scene, camera, toast, api: API, onLayoutReset: fitWindow,
   notify: (key, args, buzz) => live.hub.send({ t: 'cal', key, args, buzz }) }) : null;
+if (webcam) webcam.avisa = (key, buzz = true) => live.hub.send({ t: 'cal', key, args: null, buzz });
 
 // El mando de plastilina de cada lado (el mismo que en las gafas), con los botones que pulsas.
 const specRigs = { left: createControllerRig('left'), right: createControllerRig('right') };
@@ -7105,6 +7124,46 @@ const specRay = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THR
 specRay.frustumCulled = false;
 specRay.visible = false;
 avatar.add(specRay);
+// Grabar proceso: la cámara arriba y lo que ves en las gafas abajo; ver proceso.js.
+const proceso = SPECTATOR ? createProceso({ renderer, scene, camera, webcam, que: { model, spinner, avatar, cursor: [cursor, ...cursorCopies],
+  mandos: [...handMeshes, specRigs.left.group, specRigs.right.group, specHands.left.group, specHands.right.group],
+  menus: [specPanel, specRay, flower.group], guias: [symFrame, refRoot] } }) : null;
+const avisaProceso = () => live.hub.send({ t: 'proc', on: proceso.on ? 1 : 0, rec: webcam.rec && !webcam.rec.parando ? 1 : 0 });
+async function setProceso(on) {
+  if (on === proceso.on) return true;
+  if (webcam.calibrating) return false; // primero se termina o se cancela
+  if (webcam.rec) { toast('Para la grabación antes de cambiar de vista'); return false; }
+  if (on) {
+    proceso.antes = { vertical: spec.vertical, showCtrls: webcam.showCtrls };
+    webcam.aspecto = ASPECTO_CAM;
+    webcam.sufijo = '_proceso';
+    webcam.solo = true;
+    webcam.showCtrls = false; // tus mandos de verdad ya salen en el vídeo
+    proceso.on = true;
+    proceso.reiniciar();
+    if (!(await setSpecView('webcam', true))) { setProceso(false); return false; }
+    setFormat(true, false);
+  } else {
+    proceso.on = false;
+    webcam.aspecto = 9 / 16;
+    webcam.sufijo = '';
+    webcam.solo = false;
+    webcam.showCtrls = proceso.antes.showCtrls;
+    setFormat(proceso.antes.vertical, false);
+  }
+  document.body.classList.toggle('proceso', on);
+  $('procBtn').classList.toggle('on', on);
+  $('camCtrl').classList.toggle('on', webcam.showCtrls);
+  avisaProceso();
+  return true;
+}
+// El botón grande: abre la cámara, la encaja si hace falta y lo deja todo listo para grabar.
+async function abrirProceso() {
+  if (proceso.on) { if (await setProceso(false)) setSpecView('gafas'); return; }
+  if (!(await setProceso(true))) return;
+  if (!webcam.calib) await $('camCal').onclick();
+  if (proceso.on) toast(webcam.calib ? 'Listo. Dale a Grabar aquí, o en el panel de las gafas' : 'Sin calibrar, el barro no cae en tus manos: pulsa Calibrar', 6000);
+}
 function applyExtras(m) {
   const hasNew = 'fo' in m;
   if (hasNew) state.floor = !!m.fo;
@@ -7222,13 +7281,15 @@ function spectatorKey(e) {
   else if (k === 'h') $('spec').classList.toggle('hidden');
   else if (k === 'm') { state.wire = !state.wire; layers.forEach((L) => L.setWire(state.wire)); }
   else if (k === '4') setSpecView('webcam');
+  else if (k === '5') abrirProceso();
   else if (k === 'r') toggleRecord();
   else if (k === 'v') setFormat(!spec.vertical);
   else if (spec.view === 'webcam' && webcam.nudge(e)) e.preventDefault();
 }
-async function setSpecView(v) {
+async function setSpecView(v, deProceso = false) {
+  if (proceso.on && !deProceso && !(await setProceso(false))) return false;
   if (v === 'webcam' && !webcam.active) {
-    if (!(await webcam.start($('camSel').value))) return;
+    if (!(await webcam.start($('camSel').value))) return false;
     await fillCams();
   } else if (v !== 'webcam' && webcam.active) {
     webcam.stop();
@@ -7246,13 +7307,15 @@ async function setSpecView(v) {
     camera.fov = 40;
   } else camera.fov = 75;
   camera.updateProjectionMatrix();
-  document.querySelectorAll('#spec [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  document.querySelectorAll('#spec [data-view]').forEach((b) => b.classList.toggle('on', !deProceso && b.dataset.view === v));
+  return true;
 }
 // Perfil de grabación: horizontal, o vertical para redes (bandas negras alrededor).
-function setFormat(vertical) {
+function setFormat(vertical, guardar = true) {
+  if (guardar && proceso.on) { toast('Grabar proceso va siempre en vertical'); return; }
   if (webcam.rec) { toast('No se puede cambiar el formato mientras grabas'); return; }
   spec.vertical = webcam.vertical = vertical;
-  try { localStorage.setItem('plastilinaFormato', vertical ? 'v' : 'h'); } catch {}
+  if (guardar) try { localStorage.setItem('plastilinaFormato', vertical ? 'v' : 'h'); } catch {}
   document.body.classList.toggle('vertical', vertical);
   document.querySelectorAll('#spec [data-format]').forEach((b) => b.classList.toggle('on', (b.dataset.format === 'v') === vertical));
   $('cropRow').classList.toggle('hidden', spec.view !== 'webcam' || !vertical);
@@ -7261,7 +7324,7 @@ function setFormat(vertical) {
   warnFollow();
 }
 function warnFollow() {
-  if (webcam.active && spec.vertical && webcam.follow && !webcam.calib) toast('Calibra la cámara para que el plano pueda seguir el casco', 5000);
+  if (webcam.active && !proceso.on && spec.vertical && webcam.follow && !webcam.calib) toast('Calibra la cámara para que el plano pueda seguir el casco', 5000);
 }
 function setSpecBg(name) {
   const names = Object.keys(BGS);
@@ -7280,19 +7343,26 @@ async function fillCams() {
 async function toggleRecord() {
   const b = $('recBtn');
   if (webcam.rec) {
+    if (webcam.rec.parando) return;
     b.textContent = t('Guardando…');
-    await webcam.stopRecord();
+    const fin = webcam.stopRecord();
+    if (proceso.on) avisaProceso();
+    const rec = await fin;
     b.textContent = t('● Grabar');
     b.classList.remove('rec');
+    if (proceso.on) webcam.avisa(rec?.failed ? 'Vídeo descargado en el Mac' : 'Vídeo guardado en el Mac');
     return;
   }
-  if (!(await webcam.record({ mic: $('recMic').checked }))) return;
+  if (toggleRecord.abriendo) return; // esperando el permiso del micro
+  toggleRecord.abriendo = true;
+  try { if (!(await webcam.record({ mic: $('recMic').checked }))) return; } finally { toggleRecord.abriendo = false; }
+  if (proceso.on) { avisaProceso(); webcam.avisa('Grabando el proceso', true); }
   b.textContent = t('■ Parar');
   b.classList.add('rec');
 }
 function recTimer() {
   const r = webcam.rec;
-  if (!r) return;
+  if (!r || r.parando) return;
   const s = Math.floor((performance.now() - r.t0) / 1000);
   $('recBtn').textContent = t('■ Parar {0}', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · ${(r.bytes / 1048576).toFixed(0)} MB`);
 }
@@ -7310,6 +7380,7 @@ function spectatorFrame(dt) {
     if (d) applyPose(d);
     webcam.applyCamera();
     webcam.followPose(d, dt);
+    if (proceso.on) proceso.mirar(d, dt);
     handMeshes.forEach((h, i) => (h.visible = webcam.showCtrls && !!d?.hands[i] && !('fo' in d)));
     return;
   }
@@ -7351,9 +7422,13 @@ if (SPECTATOR) {
   $('specBg').onclick = () => setSpecBg();
   $('specHide').onclick = () => $('spec').classList.add('hidden');
   const cal = calibUI();
+  $('procBtn').onclick = abrirProceso;
+  $('procMenus').onchange = (e) => { proceso.menus = e.target.checked; };
+  setInterval(() => { if (proceso.on) avisaProceso(); }, 3000); // por si las gafas entran más tarde
   $('camSel').onchange = async () => { if (webcam.active) { await webcam.start($('camSel').value); webcam.layout(); } };
   $('camCal').onclick = async () => {
     await webcam.calibrate(cal);
+    if (proceso.on) webcam.showCtrls = false;
     $('camCtrl').classList.toggle('on', webcam.showCtrls);
     $('camDelay').value = webcam.delay;
     $('camDelayV').textContent = webcam.delay + ' ms';
@@ -7525,7 +7600,7 @@ renderer.setAnimationLoop(() => {
   // El panel, una vez por imagen como mucho; seguido (un deslizador), unas 22 veces por segundo.
   if (panelDue && panel3d.visible && performance.now() - panelPaintT > 45) paintPanel();
   if (inXR) nitidez();
-  renderer.render(scene, camera);
+  if (!proceso?.pintar()) renderer.render(scene, camera);
 });
 // Nitidez donde hace falta: con un menú abierto se dibuja todo fino para leer bien; esculpiendo, los bordes
 // de la vista (que apenas se miran) van más sueltos y la imagen va más desahogada.
@@ -8155,5 +8230,5 @@ if (!SPECTATOR) {
 buildFavRow();
 updateHud();
 applyTema(tema, false);
-window.__miMedium = { paintPanel, setSencillo, packSceneSuave, guardarEscena, sceneSig, setWire: (v) => { state.wire = v; layers.forEach((L) => L.setWire(v)); }, hoverQuad, placeHoverQuad, get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
+window.__miMedium = { proceso, setProceso, abrirProceso, procesoDelMac, toggleRecord, onLiveMessage, spec, paintPanel, setSencillo, packSceneSuave, guardarEscena, sceneSig, setWire: (v) => { state.wire = v; layers.forEach((L) => L.setWire(v)); }, hoverQuad, placeHoverQuad, get sencillo() { return sencillo; }, applyTema, get tema() { return tema; }, get active() { return active; }, setZurdo, get zurdo() { return zurdo; }, t, get layers() { return layers; }, Layer, meshPool, importPiece, importSavedPiece, get panelPage() { return panelPage; }, set panelPage(v) { panelPage = v; }, pieceToVoxel, watch, watchFrame, handPanelToggle, paramDist, model, setExtrude, buildPanel, uso, favorites, makeShape, shapeUI, startShapeDrag, moveShapeDrag, endShapeDrag, resetShape, duplicateHeld, bakeRemesh, text, openText, convertWriting, typeKey, textToQuads, toVoxel, mergeLayers, startMerge, mergeFrame, mergePlan, mergeBarPaint, barGroup, get merge() { return merge; }, get mergeAsk() { return mergeAsk; }, set mergeAsk(v) { mergeAsk = v; }, undoStack, pickForMerge, mergePick, scrollLayers, layerFirst, brushRes, call, setCall, setRes, toVoxel, tut, sfx, startTutorial, tutCard, applyAt, beginStroke, endStroke, brushOpts, bgDome, brushCall, pickLocal, mouse, xrPinPanel: pinPanel, panelGrips, panel3d, panelTab, bg, setBg, bgChanged, takeRefPhoto, toFBX, exportMeshes, shareModel, ref, duplicateHeld, beginMove, endMove, moveOp, setMoveMatrix, wheelPanel, wheelPointer, rigsReady: true, applyRemote, anim, addFrame, deleteFrame, stepFrame, setPlaying, undo, redo, packScene, applySnapshot, state, choose, get layers() { return layers; }, active: () => active, remeshLayer, live, panel, drawPanel,
   glb: () => buildGLB(exportObjects()), closeFlower, saveStamp, setPage: (p) => { panelPage = p; drawPanel(); }, stamps: STAMPS, camera, spin, spinner, importRef, ref, refRoot, updateLathe, webcam, changeLang, xrFrame, xr, ctrls, model, radial, flower, rigs, renderer, setSpecView: SPECTATOR ? setSpecView : null, setFormat: SPECTATOR ? setFormat : null, spectatorPose: SPECTATOR ? spectatorPose : null };
