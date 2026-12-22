@@ -78,7 +78,7 @@ export function createProceso({ renderer, scene, camera, webcam, que }) {
     const antes = scene.background;
     renderer.setScissorTest(true);
     try {
-      mitad(H - ALTO_CAM, ALTO_CAM, camera, webcam.texture, false);
+      mitad(H - ALTO_CAM, ALTO_CAM, camera, webcam.fondo(), false);
       mitad(0, H - ALTO_CAM, cab, fondo, true);
     } finally {
       renderer.setScissorTest(false);

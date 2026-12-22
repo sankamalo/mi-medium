@@ -8,6 +8,7 @@
 // - Grabación: el lienzo (vídeo + escultura) se graba y se va guardando en el Mac a trozos
 //   (carpeta grabaciones/), así no se pierde nada si algo se cuelga.
 import * as THREE from 'three';
+import { acercar } from './ritmo.js';
 import { t } from './i18n.js';
 import { loadHands, detectHands } from './manos.js';
 
@@ -278,6 +279,12 @@ function mixPose(a, b, t) {
   m.hands = a.hands.map((h, i) => mixTransform(h, b.hands[i], t));
   const ma = a.model, mb = b.model, mm = mixTransform(ma.slice(0, 7), mb.slice(0, 7), t);
   m.model = [...mm, ma[7] + (mb[7] - ma[7]) * t];
+  const x = (p, q) => (p && q ? [...mixTransform(p, q, t), ...p.slice(7).map((v, i) => v + (q[7 + i] - v) * t)] : null);
+  if (a.cursor && b.cursor) m.cursor = b.cursor.map((v, i) => (typeof v === 'number' ? a.cursor[i] + (v - a.cursor[i]) * t : v));
+  if (a.pn && b.pn) m.pn = x(a.pn, b.pn);
+  if (a.ry && b.ry) m.ry = a.ry.map((v, i) => v + (b.ry[i] - v) * t);
+  if (m.ctl) m.ctl = Object.fromEntries(Object.entries(m.ctl).map(([k, c]) => [k, { ...c, g: x(a.ctl?.[k]?.g, b.ctl?.[k]?.g) || c.g }]));
+  if (m.te) m.te = { ...m.te, h: Object.fromEntries(Object.entries(m.te.h).map(([k, c]) => [k, { ...c, g: x(a.te?.h[k]?.g, b.te?.h[k]?.g) || c.g }])) };
   return m;
 }
 
@@ -296,6 +303,9 @@ export function createWebcam(ctx) {
     calib: null,
     delay: store.get('plastilinaCamDelay', 120),
     showCtrls: false,
+    espera: 0, // ms que se retrasa la imagen de la cámara para esperar a las gafas (ver ritmo.js)
+    visto: null, // el fotograma que se enseña, y cuándo llegó
+    tVisto: 0,
     poses: [],
     vertical: false, // perfil para redes: 9:16
     aspecto: 9 / 16, // ancho entre alto del trozo de vídeo que se usa en vertical
@@ -333,6 +343,7 @@ export function createWebcam(ctx) {
     rig.texture = new THREE.VideoTexture(video);
     rig.texture.colorSpace = THREE.SRGBColorSpace;
     rig.active = true;
+    guardaCuadros();
     rig.calib = store.get('plastilinaCam', {})[rig.label] || null;
     if (rig.calib && (rig.calib.w !== video.videoWidth || rig.calib.h !== video.videoHeight || rig.calib.fov > FOV_MAX)) rig.calib = null; // la última condición: calibraciones antiguas absurdas
     if (!rig.calib) toast('Cámara lista. Pulsa "Calibrar" para encajar la escultura con el vídeo', 5000);
@@ -340,7 +351,52 @@ export function createWebcam(ctx) {
     return true;
   };
 
+  // La cámara, con memoria: se guardan los últimos fotogramas (en la gráfica) para enseñar cada uno junto a
+  // la pose de ese mismo momento, aunque la pose llegue un segundo tarde. Sin espera no se guarda nada.
+  let cuadros = [], libres = [];
+  const ESPERA_MAX = 1500;
+  function guardaCuadros() {
+    video.width = video.videoWidth; video.height = video.videoHeight;
+    const stream = rig.stream;
+    const uno = () => {
+      if (rig.stream !== stream) return;
+      video.requestVideoFrameCallback(uno);
+      if (rig.espera <= 0 || rig.calibrating) return;
+      let tex = libres.pop();
+      if (!tex) {
+        tex = new THREE.Texture(video);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = false;
+        tex.minFilter = tex.magFilter = THREE.LinearFilter;
+      }
+      tex.needsUpdate = true;
+      renderer.initTexture(tex);
+      cuadros.push({ t: performance.now(), tex });
+    };
+    video.requestVideoFrameCallback?.(uno);
+  }
+  // tarde: lo más que se retrasan las gafas. Elige el fotograma que toca ahora.
+  rig.elige = (tarde, dt) => {
+    const ahora = performance.now();
+    let meta = tarde * 1.15 + 40 - rig.delay; // con un poco de margen
+    meta = meta < 15 || !video.requestVideoFrameCallback ? 0 : Math.min(ESPERA_MAX, meta);
+    rig.espera = acercar(rig.espera, meta, dt, !!rig.rec);
+    if (rig.rec?.retardo) rig.rec.retardo.delayTime.value = rig.espera / 1000;
+    let k = -1;
+    if (rig.espera > 0 && !rig.calibrating) while (k + 1 < cuadros.length && cuadros[k + 1].t <= ahora - rig.espera) k++;
+    if (k > 0) { libres.push(...cuadros.splice(0, k).map((c) => c.tex)); k = 0; }
+    if (rig.espera <= 0 || rig.calibrating) { libres.push(...cuadros.map((c) => c.tex)); cuadros = []; }
+    while (libres.length > 6) libres.pop().dispose();
+    const c = cuadros[0];
+    rig.visto = c ? c.tex : null;
+    rig.tVisto = c ? c.t : ahora;
+    if (c) { c.tex.repeat.copy(rig.texture.repeat); c.tex.offset.copy(rig.texture.offset); }
+  };
+  rig.fondo = () => rig.visto || rig.texture;
+
   rig.stop = () => {
+    for (const x of [...cuadros.map((c) => c.tex), ...libres]) x.dispose();
+    cuadros = []; libres = []; rig.visto = null; rig.espera = 0;
     if (rig.stream) rig.stream.getTracks().forEach((t) => t.stop());
     rig.stream = null;
     if (rig.texture) rig.texture.dispose();
@@ -432,6 +488,11 @@ export function createWebcam(ctx) {
       const u = column(q);
       if (u !== null) { sum += u; n++; }
     });
+    // el muñeco del teatro es ancho: el plano se acerca más a él
+    for (const x of Object.values(pose.te?.h || {})) {
+      const q = pose.hands[x.l === 'L' ? 0 : 1], u = q && column(q);
+      if (u) { sum += u; n++; }
+    }
     const target = THREE.MathUtils.clamp(sum / n, head - cw * HEAD_MARGIN, head + cw * HEAD_MARGIN);
     const center = (w - cw) * rig.cropX + cw / 2, zone = cw * FOLLOW_ZONE;
     if (followGoal === null) followGoal = center;
@@ -444,7 +505,7 @@ export function createWebcam(ctx) {
 
   rig.applyCamera = () => {
     if (!rig.active) return;
-    scene.background = rig.texture;
+    scene.background = rig.fondo();
     const c = rig.calib || { pos: [0, 1.4, 1.6], quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0, 0)).toArray(), fov: 45 };
     camera.position.fromArray(c.pos);
     camera.quaternion.fromArray(c.quat);
@@ -483,10 +544,12 @@ export function createWebcam(ctx) {
 
   // Poses: se guardan con su hora de llegada; en modo webcam se usa la de hace `delay` ms.
   rig.push = (m) => {
-    const t = performance.now();
+    const ult = rig.poses.at(-1);
+    let t = m.tp ?? performance.now(); // cuándo pasó de verdad, no cuándo ha llegado
+    if (ult && t <= ult.t) { if (ult.t - t > 3000) rig.poses = []; else t = ult.t + 0.01; }
     rig.poses.push({ t, m });
     if (rig.history) rig.history.push({ t, m }); // calibrando: se guardan todas
-    while (rig.poses.length > 2 && rig.poses[0].t < t - 2000) rig.poses.shift();
+    while (rig.poses.length > 2 && rig.poses[0].t < t - 4000) rig.poses.shift();
   };
   rig.poseAt = (t) => {
     const P = rig.poses;
@@ -496,12 +559,12 @@ export function createWebcam(ctx) {
       if (P[i].t <= t) {
         const a = P[i], b = P[i + 1];
         if (!b) return a.m;
-        return mixPose(a.m, b.m, (t - a.t) / (b.t - a.t || 1));
+        return { ...mixPose(a.m, b.m, (t - a.t) / (b.t - a.t || 1)), tp: t };
       }
     }
     return P.at(-1).m;
   };
-  rig.delayed = () => rig.poseAt(performance.now() - rig.delay);
+  rig.delayed = () => rig.poseAt(rig.tVisto - rig.delay);
 
   // ---------- Calibración ----------
   let audio = null;
@@ -544,7 +607,7 @@ export function createWebcam(ctx) {
       const seen = detect(video);
       ui.dots(seen);
       const last = rig.poses[rig.poses.length - 1];
-      const flowing = last && now - last.t < 1500 && last.m.hands.some(Boolean);
+      const flowing = last && now - last.t < 3000 && last.m.hands.some(Boolean);
       if (flowing) for (const s of seen) samples.push({ t: now, u: s.x * w, v: s.y * h, label: s.label });
       if (seen.length) lastSeen = now;
       if (flowing && seen.length) {
@@ -634,11 +697,20 @@ export function createWebcam(ctx) {
   rig.record = async ({ mic }) => {
     if (rig.rec) return rig.stopRecord();
     const stream = renderer.domElement.captureStream(30);
-    let micStream = null;
+    let micStream = null, retardo = null;
     if (mic) {
       try {
         micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micStream.getAudioTracks().forEach((t) => stream.addTrack(t));
+        // la voz, con el mismo retraso que la imagen
+        const ac = new AudioContext(), sale = ac.createMediaStreamDestination();
+        retardo = ac.createDelay(3);
+        retardo.delayTime.value = rig.espera / 1000;
+        ac.createMediaStreamSource(micStream).connect(retardo).connect(sale);
+        await Promise.race([ac.resume().catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+        // si el navegador no deja (nadie ha tocado esta ventana), la voz va directa: muda colgaría la grabación
+        const voz = ac.state === 'running' ? sale.stream : micStream;
+        if (voz === micStream) { ac.close(); retardo = null; }
+        voz.getAudioTracks().forEach((t) => stream.addTrack(t));
       } catch { toast('Sin micro: se graba sin sonido'); }
     }
     const types = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
@@ -647,7 +719,7 @@ export function createWebcam(ctx) {
     const d = new Date(), z = (n) => String(n).padStart(2, '0');
     const name = `plastilina_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}${rig.sufijo || (rig.vertical ? '_vertical' : '')}.${ext}`;
     const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 16e6 });
-    const rec = { mr, name, part: 0, chain: Promise.resolve(), local: [], failed: false, bytes: 0, t0: performance.now(), micStream };
+    const rec = { mr, name, part: 0, chain: Promise.resolve(), local: [], failed: false, bytes: 0, t0: performance.now(), micStream, retardo };
     // Cada trozo se manda al Mac en orden; si el servidor no responde, se guarda en memoria.
     mr.ondataavailable = (e) => {
       if (!e.data.size) return;
@@ -663,6 +735,7 @@ export function createWebcam(ctx) {
         } catch { rec.failed = true; }
       });
     };
+    mr.onerror = () => { if (!rec.parando) { toast('La grabación se ha parado: vuelve a darle a Grabar', 6000); rig.stopRecord(); } };
     mr.start(2000);
     rig.rec = rec;
     return rec;
@@ -671,10 +744,12 @@ export function createWebcam(ctx) {
     const rec = rig.rec;
     if (!rec || rec.parando) return resolve(null);
     rec.parando = true;
-    rec.mr.onstop = async () => {
+    const fin = async () => {
       await rec.chain;
       rec.mr.stream.getTracks().forEach((t) => t.kind === 'audio' && t.stop());
+      rec.retardo?.context.close();
       if (rec.micStream) rec.micStream.getTracks().forEach((t) => t.stop());
+      if (!rec.bytes) { rig.rec = null; resolve(rec); return; } // no ha llegado a grabar nada
       if (rec.failed) {
         // Sin servidor: se descarga entero (va a Descargas del Mac).
         const a = document.createElement('a');
@@ -687,6 +762,8 @@ export function createWebcam(ctx) {
       rig.rec = null;
       resolve(rec);
     };
+    if (rec.mr.state === 'inactive') { fin(); return; } // se paró sola por un error
+    rec.mr.onstop = fin;
     rec.mr.stop();
   });
 

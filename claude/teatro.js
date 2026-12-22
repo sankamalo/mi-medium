@@ -39,7 +39,7 @@ export class Canal {
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
-        if (m.t === 'hay') { m.antes = this.blender; this.blender = !!m.blender; this.gafas = !!m.gafas; }
+        if (m.t === 'hay') { m.antes = this.blender; this.blender = !!m.blender; this.gafas = !!m.gafas; this.espejo = !!m.espejo; }
         this.onAviso(m);
       } else this.onEstado(JSON.parse(this.dec.decode(e.data)));
     };
@@ -49,7 +49,11 @@ export class Canal {
   enc = new TextEncoder();
   luego() { clearTimeout(this.tt); if (this.quiere) this.tt = setTimeout(() => { if (this.quiere && !this.ws) this.conectar(); }, 1000); }
   // Estado: si la Wi-Fi va justa se salta esta imagen (la siguiente ya lleva lo nuevo). Nunca hace cola.
-  estado(o) { if (this.abierto && this.ws.bufferedAmount < 1500) this.ws.send(this.enc.encode(JSON.stringify(o))); }
+  estado(o) {
+    if (!this.abierto || this.ws.bufferedAmount >= 1500) return false;
+    this.ws.send(this.enc.encode(JSON.stringify(o)));
+    return true;
+  }
   aviso(o) { if (this.abierto) this.ws.send(JSON.stringify(o)); }
 }
 
@@ -185,6 +189,8 @@ export class Teatro {
     this.e = null;       // lo último de Blender
     this.tE = 0;
     this.prev = {};
+    this.pend = [];
+    this.vivos = []; // en el espejo: lo de Blender, con su hora
     this.canal = new Canal((m) => this.aviso(m), (m) => (m.t === 'te' ? this.delasGafas(m) : this.estado(m)), espejo ? 'espejo' : 'gafas');
     const g = this.g = new THREE.Group();
     g.visible = false;
@@ -306,6 +312,11 @@ export class Teatro {
   estado(m) {
     this.e = m;
     this.tE = performance.now();
+    if (this.espejo) {
+      // Blender contesta a la última pose que le ha llegado: es de esa hora (y un poco más, si no llega otra)
+      if (this.on) this.vivos.push([(this.tTe ?? this.tE) + Math.min(100, this.tE - this.tVer), m]);
+      while (this.vivos.length > 260) this.vivos.shift();
+    }
     if (!this.espejo) for (const [id, x] of Object.entries(m.m)) this.munecos[id]?.llega(x, m.d?.[id]);
     if (!this.espejo && !this.centrado && Object.keys(this.munecos).length) {
       // el centro del escenario es donde están los muñecos en Blender
@@ -397,11 +408,21 @@ export class Teatro {
       m.pinta(dt, this.e?.boca === 'GATILLO' && !viendo);
       m.mat.emissive.setHex(m === cerca && !m.mano ? 0x2a2416 : 0);
     }
-    // v: tu cabeza · s: dónde está el escenario. Blender no lo usa: es para la ventana del Mac.
+    // Para la ventana del Mac (si está), que Blender no usa: ts: la hora · v: tu cabeza · s: dónde está el
+    // escenario · ant: las imágenes que no han podido salir por un atasco (así el vídeo no pierde movimiento).
     this.renderer.xr.getCamera().matrixWorld.decompose(t.p, t.q, t.s);
     const gp = this.g.position, bp = this.bl.position, v = [...t.p.toArray(), ...t.q.toArray()].map(r4);
-    this.canal.estado({ t: 'te', h, c: this.mandos(mandos), k: r4(this.k), v,
-      s: [gp.x, gp.y, gp.z, this.g.rotation.y, bp.x, bp.y, bp.z].map(r4), a: cerca ? cerca.info.id : 0 });
+    const c = this.mandos(mandos), o = { t: 'te', h, c, k: r4(this.k) };
+    if (this.canal.espejo) {
+      o.ts = Math.round(performance.now());
+      Object.assign(o, { v, s: [gp.x, gp.y, gp.z, this.g.rotation.y, bp.x, bp.y, bp.z].map(r4), a: cerca ? cerca.info.id : 0 });
+      if (this.pend.length) o.ant = this.pend;
+    }
+    if (this.canal.estado(o)) this.pend = [];
+    else if (o.ts && o.ts - (this.pend.at(-1)?.ts || 0) > 30) {
+      this.pend.push({ ts: o.ts, h, c, v });
+      if (this.pend.length > 60) this.pend = this.pend.filter((_, i) => i % 2);
+    }
     this.aro.visible = !!cerca;
     if (cerca) { this.g.worldToLocal(this.sitio(cerca, this.aro.position)); this.aro.position.y = 0.004; }
     this.carteles(fresco, lista.length);
@@ -415,6 +436,10 @@ export class Teatro {
     if (!this.espejo) return;
     if (!m.v) { this.dejarDeVer(); return; } // han salido del teatro
     this.tVer = performance.now();
+    for (const x of m.ant || []) this.unaDeAntes({ ...m, ...x, ant: null });
+    this.unaDeAntes(m);
+  }
+  unaDeAntes(m) {
     if (!this.on) { this.on = true; this.g.visible = true; this.tQuien = this.tVer; this.canal.aviso({ t: 'quien' }); }
     // el escenario, en su sitio, para pasar los mandos de las medidas de Blender a las de la habitación
     this.colocar(m);
@@ -430,7 +455,7 @@ export class Teatro {
       // con el muñeco en la mano, el mando no se dibuja encima (como en las gafas)
       if (!coge.has(k)) ctl[lado] = { g: [...pose, 1], b: [...n(c[7]), 0, 0, 0, 0, 0, 0, ...n(c[10]), ...n(c[11]), 0, 0, 0], a: [c[8], c[9]] };
     }
-    this.alVer({ head: m.v, hands, ctl, fo: 1, te: m, mu: this.e });
+    this.tTe = this.alVer({ head: m.v, hands, ctl, fo: 1, te: m, ts: m.ts });
   }
   colocar(m) {
     const s = m.s;
@@ -445,8 +470,14 @@ export class Teatro {
   frameEspejo(d, dt) {
     const ahora = performance.now();
     if (!this.on) return;
-    if (ahora - this.tVer > 1500) { this.dejarDeVer(); return; }
-    const e = d?.mu, faltan = !Object.keys(this.munecos).length || (e && Object.keys(e.m).some((id) => !this.munecos[id]));
+    if (ahora - this.tVer > 5000) { // un corte de red no apaga el teatro
+      this.dejarDeVer();
+      return;
+    }
+    // los huesos de Blender que tocan a la hora de esa pose
+    let e = null;
+    for (const [t, x] of this.vivos) { if (e && t > (d?.tp ?? ahora)) break; e = x; }
+    const faltan = !Object.keys(this.munecos).length || (e && Object.keys(e.m).some((id) => !this.munecos[id]));
     if (faltan && ahora - this.tQuien > 1500) { this.tQuien = ahora; this.canal.aviso({ t: 'quien' }); }
     if (!d?.te) return;
     const m = d.te, viendo = !!e?.ver;
@@ -473,6 +504,7 @@ export class Teatro {
     this.g.visible = false;
     for (const [id, m] of Object.entries(this.munecos)) { m.tirar(); delete this.munecos[id]; }
     this.e = null;
+    this.vivos = [];
     this.alVer(null);
   }
 

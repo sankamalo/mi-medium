@@ -18,27 +18,45 @@ if (!savedMac && location.hostname.endsWith('github.io')) savedMac = DEFAULT_MAC
 const normMac = (m) => (m ? (/^https?:\/\//.test(m) ? m : 'https://' + m).replace(/\/$/, '') : '');
 export let API = normMac(savedMac);
 export const MAC_CASA = DEFAULT_MAC;
+// Por cable: si las gafas están enchufadas al Mac, su propio localhost:8080 es el Mac (ver server.py).
+// Se prueba solo y se usa sin preguntar; al desenchufar se vuelve a la Wi-Fi.
+const CABLE = 'http://localhost:8080', EN_GAFAS = /OculusBrowser|Quest/i.test(navigator.userAgent);
+export const red = { cable: false, alCambiar: [] };
+let deWifi = API;
+async function ping(base, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(base + '/api/ping', { signal: ctl.signal, cache: 'no-store' }); } finally { clearTimeout(t); }
+}
+export async function mirarCable() {
+  if (!EN_GAFAS && !red.probar) return;
+  let hay = false;
+  try { hay = (await ping(red.probar || CABLE, 1000)).ok; } catch {}
+  if (hay === red.cable) return;
+  red.cable = hay;
+  API = hay ? red.probar || CABLE : deWifi;
+  if (server.ok) { server.ok = false; server.listeners.forEach((f) => f(false)); }
+  red.alCambiar.forEach((f) => f());
+}
 // Cambiar de Mac sin recargar (dentro de las gafas recargar te saca de la VR).
 export function setMac(m) {
   m = (m || '').trim();
   try { localStorage.setItem('miMediumMac', m); } catch {}
-  API = normMac(m);
+  deWifi = normMac(m);
+  if (!red.cable) API = deWifi;
   if (server.ok) { server.ok = false; server.listeners.forEach((f) => f(false)); }
   return checkServer();
 }
-export const macAddress = () => API.replace(/^https?:\/\//, '') || location.host;
+export const macAddress = () => deWifi.replace(/^https?:\/\//, '') || location.host;
 
 // ¿Está el Mac al alcance? Se comprueba al arrancar y cada 10 s (sin Wi-Fi = trabajar sin él).
 export const server = { ok: false, blender: false, listeners: [] };
 export async function checkServer() {
+  await mirarCable();
   const was = server.ok;
   try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 2500);
-    const r = await fetch(API + '/api/ping', { signal: ctl.signal, cache: 'no-store' });
-    clearTimeout(t);
+    const r = await ping(API, 4000); // con mala Wi-Fi puede tardar
     server.ok = r.ok;
-    if (r.ok) server.blender = !!(await r.json()).blender;
+    if (r.ok) { const j = await r.json(); server.blender = !!j.blender; server.cable = j.cable || ''; }
   } catch {
     server.ok = false;
   }
@@ -51,9 +69,11 @@ export class Live {
   constructor(onMessage) {
     this.onMessage = onMessage;
     this.queue = [];
-    this.pose = null;
+    this.poses = [];
+    this.ws = null;
     this.timer = setInterval(() => this.flush(), 33); // ~30 veces/s: el espejo va más fluido
     server.listeners.push((ok) => (ok ? this.connect() : this.disconnect()));
+    red.alCambiar.push(() => { this.ws?.close(); this.ws = null; });
     if (server.ok) this.connect();
   }
 
@@ -63,6 +83,7 @@ export class Live {
   }
 
   connect() {
+    this.abrirCanal();
     if (this.es) return;
     this.es = new EventSource(API + '/api/live/stream');
     this.es.onopen = () => this.onOpen && this.onOpen(); // también al reconectarse solo
@@ -74,23 +95,42 @@ export class Live {
     };
   }
 
+  // Lo que se manda va por una conexión siempre abierta. Abrir una por envío costaba varios viajes de ida
+  // y vuelta cada vez. Con un servidor de antes (versión < 4) se sigue como siempre.
+  async abrirCanal() {
+    if (this.ws || this.abriendo) return;
+    this.abriendo = true;
+    try {
+      const v = +(await (await fetch(API + '/api/live/version', { cache: 'no-store' })).text()) || 0;
+      if (v < 4) return;
+      const ws = this.ws = new WebSocket((API || location.origin).replace(/^http/, 'ws') + '/api/live/ws?papel=hub');
+      ws.onmessage = () => this.alEco?.();
+      ws.onclose = () => { this.alEco?.(); if (this.ws === ws) this.ws = null; setTimeout(() => server.ok && this.abrirCanal(), 1000); };
+    } catch { /* al volver el Mac se intenta otra vez */ } finally { this.abriendo = false; }
+  }
+
+  // ts: cuándo ha pasado, para que el espejo lo ponga en su sitio aunque llegue tarde.
   send(msg) {
+    msg.ts = Math.round(performance.now());
     this.queue.push(msg);
   }
 
+  // Si la red se atasca, las poses esperan su turno en vez de perderse (se aclaran a partir de 2 s).
   setPose(p) {
-    this.pose = p;
+    p.ts = Math.round(performance.now());
+    this.poses.push(p);
+    if (this.poses.length > 60) this.poses = this.poses.filter((_, i) => i % 2);
   }
 
   async flush() {
-    if (this.pose) {
-      this.queue.push(this.pose);
-      this.pose = null;
-    }
-    if (!server.ok) this.queue.length = 0;
-    if (!this.queue.length || this.sending) return;
-    const batch = this.queue;
+    if (!server.ok) this.queue.length = this.poses.length = 0;
+    if (!this.queue.length && !this.poses.length) return;
+    const canal = this.ws?.readyState === 1;
+    if (canal ? this.ws.bufferedAmount > 30000 : this.sending) return;
+    const batch = [...this.poses, ...this.queue];
+    this.poses = [];
     this.queue = [];
+    if (canal) { this.ws.send(JSON.stringify({ from: CLIENT_ID, msgs: batch })); return; }
     this.sending = true;
     try {
       await fetch(API + '/api/live', {
@@ -104,9 +144,18 @@ export class Live {
   }
 
   // Sube un binario; el servidor avisa a los demás con {t: 'blob', id, kind}.
-  async sendBlob(kind, buffer) {
+  sendBlob(kind, buffer) { // de uno en uno, en orden
+    return (this.subiendo = (this.subiendo || Promise.resolve()).then(() => this.subirBlob(kind, buffer)).catch(() => {}));
+  }
+  async subirBlob(kind, buffer) {
     await this.flush();
     if (!server.ok) return;
+    // va por otra conexión: que no adelante a las pinceladas que ya están en camino
+    if (this.ws?.readyState === 1) {
+      while (this.queue.length && this.ws?.readyState === 1) { await new Promise((r) => setTimeout(r, 40)); this.flush(); }
+      await new Promise((r) => { this.alEco = r; setTimeout(r, 4000); if (this.ws?.readyState === 1) this.ws.send('eco'); else r(); });
+      this.alEco = null;
+    }
     try {
       await fetch(API + `/api/live/blob?kind=${kind}&from=${CLIENT_ID}`, { method: 'POST', body: buffer });
     } catch {

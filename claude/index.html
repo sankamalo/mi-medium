@@ -83,6 +83,7 @@
     #spec button { box-shadow: none; }
     #spec button.on { transform: none; }
     #spec small { display: block; margin-top: 10px; color: var(--mute); }
+    #spec #specRed { margin-top: 4px; } #specRed[data-mal='1'] { color: var(--red); } #specRed:empty { display: none; }
     #specStatus { color: var(--yellow); margin-left: 6px; font-size: 12px; }
     body.spectator #spec { display: block; }
     body.spectator.vertical { background: #000; }
@@ -411,6 +412,7 @@
   </div>
   <div id="spec">
     <b>LA PLASTILINA · ESPEJO</b> <span id="specStatus">Esperando a las gafas…</span>
+    <small id="specRed"></small>
     <div class="lang"><div class="row">
       <button data-lang="es">Español</button><button data-lang="en">English</button><button data-lang="th">ไทย</button>
     </div></div>
