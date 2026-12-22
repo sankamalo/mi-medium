@@ -1,7 +1,7 @@
 // Modo sin internet: guarda la app en las gafas la primera vez y luego la sirve desde ahí.
 // Se usa la copia guardada al instante y se actualiza por detrás cuando hay conexión.
 // Nombre propio: la versión estable (en la carpeta de arriba) tiene sus copias y no se mezclan.
-const CACHE = 'plastilina-claude-v14';
+const CACHE = 'plastilina-claude-v16';
 const FILES = [
   './', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './fbx.js', './vendor/addons/loaders/RGBELoader.js',
@@ -44,6 +44,8 @@ self.addEventListener('fetch', (e) => {
           return r;
         })
         .catch(() => cached);
+      // En el propio Mac el servidor está al lado: siempre lo último, y lo guardado solo si está apagado.
+      if (url.hostname === 'localhost') return (await fresh) || Response.error();
       return cached || fresh;
     }),
   );

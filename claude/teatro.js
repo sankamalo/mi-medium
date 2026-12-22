@@ -17,7 +17,8 @@ const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
 // ---------- El canal directo con Blender (se abre una vez y se queda abierto) ----------
 export class Canal {
-  constructor(onAviso, onEstado) {
+  constructor(onAviso, onEstado, papel = 'gafas') {
+    this.papel = papel;
     this.onAviso = onAviso;
     this.onEstado = onEstado;
     this.ws = null;
@@ -31,14 +32,14 @@ export class Canal {
   conectar() {
     const base = (API || location.origin).replace(/^http/, 'ws');
     let ws;
-    try { ws = new WebSocket(base + '/api/live/ws?papel=gafas'); } catch { this.luego(); return; }
+    try { ws = new WebSocket(base + '/api/live/ws?papel=' + this.papel); } catch { this.luego(); return; }
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     ws.onopen = () => { this.fallos = 0; };
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
-        if (m.t === 'hay') this.blender = !!m.blender;
+        if (m.t === 'hay') { m.antes = this.blender; this.blender = !!m.blender; this.gafas = !!m.gafas; }
         this.onAviso(m);
       } else this.onEstado(JSON.parse(this.dec.decode(e.data)));
     };
@@ -175,15 +176,16 @@ function caja(x, a, b, w, h, r, color) { x.fillStyle = color; x.beginPath(); x.r
 
 // ---------- El teatro ----------
 export class Teatro {
-  constructor({ scene, renderer, sfx, luces = [], alSalir }) {
-    Object.assign(this, { scene, renderer, sfx, alSalir });
+  // espejo: la ventana del Mac, que solo mira. alVer(pose) recibe lo que hacen las gafas; null = se acabó.
+  constructor({ scene, renderer, sfx, luces = [], alSalir, espejo = false, alVer }) {
+    Object.assign(this, { scene, renderer, sfx, alSalir, espejo, alVer });
     this.on = false;
     this.munecos = {};
     this.pidiendo = {};
     this.e = null;       // lo último de Blender
     this.tE = 0;
     this.prev = {};
-    this.canal = new Canal((m) => this.aviso(m), (m) => this.estado(m));
+    this.canal = new Canal((m) => this.aviso(m), (m) => (m.t === 'te' ? this.delasGafas(m) : this.estado(m)), espejo ? 'espejo' : 'gafas');
     const g = this.g = new THREE.Group();
     g.visible = false;
     scene.add(g);
@@ -272,7 +274,11 @@ export class Teatro {
   }
 
   async aviso(m) {
-    if (m.t === 'hay' && m.blender) this.canal.aviso({ t: 'pide' });
+    if (this.espejo && m.t === 'hay' && !m.gafas) this.dejarDeVer();
+    // la ventana del Mac acaba de llegar: qué muñecos hay (así Blender no tiene que mandarlos otra vez)
+    if (m.t === 'quien' && !this.espejo) this.canal.aviso(m.falta ? { t: 'pide' } : { t: 'munecos', l: Object.values(this.munecos).map((x) => x.info) });
+    if (m.t === 'munecos' && this.espejo) { for (const i of m.l) if (this.munecos[i.id]?.info.blob !== i.blob) this.aviso(i); return; }
+    if (m.t === 'hay' && m.blender && !m.antes && !this.espejo) this.canal.aviso({ t: 'pide' });
     if (m.t === 'hay' && !m.blender) this.e = null;
     if (m.t === 'sin') { this.munecos[m.id]?.tirar(); delete this.munecos[m.id]; }
     if (m.t !== 'muneco') return;
@@ -281,7 +287,7 @@ export class Teatro {
       const b = await fetchBlob(m.blob);
       if (this.pidiendo[m.id] !== m.blob || !this.on) return;
       this.poner(m, b);
-    } catch (e) { console.warn('Teatro: no llega el muñeco', e); }
+    } catch (e) { console.warn('Teatro: no llega el muñeco', e); if (this.espejo) this.canal.aviso({ t: 'quien', falta: 1 }); }
   }
 
   poner(info, buf) {
@@ -289,6 +295,7 @@ export class Teatro {
     if (viejo) { n.mano = viejo.mano; n.off = viejo.off; n.t = viejo.t; Object.assign(n.raiz, { p: viejo.raiz.p, q: viejo.raiz.q }); viejo.tirar(); }
     this.munecos[info.id] = n;
     this.bl.add(n.mesh);
+    if (this.espejo) return; // el tamaño y el sitio los dicen las gafas
     // tamaño de teatro de mesa: el más alto mide 32 cm
     this.k = 0.32 / Math.max(...Object.values(this.munecos).map((x) => x.info.alto), 1e-3);
     this.bl.scale.setScalar(this.k);
@@ -299,8 +306,8 @@ export class Teatro {
   estado(m) {
     this.e = m;
     this.tE = performance.now();
-    for (const [id, x] of Object.entries(m.m)) this.munecos[id]?.llega(x, m.d?.[id]);
-    if (!this.centrado && Object.keys(this.munecos).length) {
+    if (!this.espejo) for (const [id, x] of Object.entries(m.m)) this.munecos[id]?.llega(x, m.d?.[id]);
+    if (!this.espejo && !this.centrado && Object.keys(this.munecos).length) {
       // el centro del escenario es donde están los muñecos en Blender
       const c = V();
       let k = 0;
@@ -385,16 +392,88 @@ export class Teatro {
         const y = gp?.axes?.[3] || 0;
         m.animo = Math.abs(y) > 0.3 && Math.abs(y) > Math.abs(gx) ? -y : 0;
         const p = m.raiz.p, q = m.raiz.q;
-        h[id] = { g: [r4(p.x), r4(p.y), r4(p.z), r4(q.x), r4(q.y), r4(q.z), r4(q.w)], b: r4(m.boca), e: r4(m.animo) };
+        h[id] = { g: [r4(p.x), r4(p.y), r4(p.z), r4(q.x), r4(q.y), r4(q.z), r4(q.w)], b: r4(m.boca), e: r4(m.animo), l: mandos[m.mano].l };
       } else if (viendo && m.mano) { m.raiz.p.lerp(m.raiz.p1, 0.5); m.raiz.q.slerp(m.raiz.q1, 0.5); }
       m.pinta(dt, this.e?.boca === 'GATILLO' && !viendo);
       m.mat.emissive.setHex(m === cerca && !m.mano ? 0x2a2416 : 0);
     }
-    this.canal.estado({ t: 'te', h, c: this.mandos(mandos), k: r4(this.k) });
+    // v: tu cabeza · s: dónde está el escenario. Blender no lo usa: es para la ventana del Mac.
+    this.renderer.xr.getCamera().matrixWorld.decompose(t.p, t.q, t.s);
+    const gp = this.g.position, bp = this.bl.position, v = [...t.p.toArray(), ...t.q.toArray()].map(r4);
+    this.canal.estado({ t: 'te', h, c: this.mandos(mandos), k: r4(this.k), v,
+      s: [gp.x, gp.y, gp.z, this.g.rotation.y, bp.x, bp.y, bp.z].map(r4), a: cerca ? cerca.info.id : 0 });
     this.aro.visible = !!cerca;
     if (cerca) { this.g.worldToLocal(this.sitio(cerca, this.aro.position)); this.aro.position.y = 0.004; }
     this.carteles(fresco, lista.length);
     this.monitorea(fresco);
+  }
+
+  // ---------- En la ventana del Mac ----------
+  // Lo que hacen las gafas llega por este mismo canal: ni un dato más por la Wi-Fi que para mover el muñeco.
+  mirar() { this.canal.abrir(); }
+  delasGafas(m) {
+    if (!this.espejo) return;
+    if (!m.v) { this.dejarDeVer(); return; } // han salido del teatro
+    this.tVer = performance.now();
+    if (!this.on) { this.on = true; this.g.visible = true; this.tQuien = this.tVer; this.canal.aviso({ t: 'quien' }); }
+    // el escenario, en su sitio, para pasar los mandos de las medidas de Blender a las de la habitación
+    this.colocar(m);
+    const t = this.tmp, hands = [], ctl = {}, coge = new Set(Object.values(m.h).map((x) => x.l));
+    this.bl.getWorldQuaternion(t.qa);
+    for (const [k, lado] of [['L', 'left'], ['R', 'right']]) {
+      const c = m.c?.[k];
+      if (!c) { hands.push(null); continue; }
+      t.p.set(c[0], c[1], c[2]).applyMatrix4(this.bl.matrixWorld);
+      t.q.set(c[3], c[4], c[5], c[6]).premultiply(t.qa).normalize();
+      const pose = [...t.p.toArray(), ...t.q.toArray()], n = (v) => [v, +(v > 0), +(v > 0.5)];
+      hands.push(pose);
+      // con el muñeco en la mano, el mando no se dibuja encima (como en las gafas)
+      if (!coge.has(k)) ctl[lado] = { g: [...pose, 1], b: [...n(c[7]), 0, 0, 0, 0, 0, 0, ...n(c[10]), ...n(c[11]), 0, 0, 0], a: [c[8], c[9]] };
+    }
+    this.alVer({ head: m.v, hands, ctl, fo: 1, te: m, mu: this.e });
+  }
+  colocar(m) {
+    const s = m.s;
+    this.g.position.set(s[0], s[1], s[2]);
+    this.g.rotation.y = s[3];
+    this.bl.position.set(s[4], s[5], s[6]);
+    this.k = m.k;
+    this.bl.scale.setScalar(m.k);
+    this.g.updateMatrixWorld(true);
+  }
+  // d: la pose que toca enseñar (con la cámara va con retraso, y el muñeco con ella).
+  frameEspejo(d, dt) {
+    const ahora = performance.now();
+    if (!this.on) return;
+    if (ahora - this.tVer > 1500) { this.dejarDeVer(); return; }
+    const e = d?.mu, faltan = !Object.keys(this.munecos).length || (e && Object.keys(e.m).some((id) => !this.munecos[id]));
+    if (faltan && ahora - this.tQuien > 1500) { this.tQuien = ahora; this.canal.aviso({ t: 'quien' }); }
+    if (!d?.te) return;
+    const m = d.te, viendo = !!e?.ver;
+    this.colocar(m);
+    let cerca = null;
+    for (const [id, x] of Object.entries(this.munecos)) {
+      if (e?.m[id] && x.visto !== e) { x.visto = e; x.llega(e.m[id], e.d?.[id]); }
+      const h = m.h[id];
+      x.mano = h ? h.l || 'R' : null;
+      if (h) { x.raiz.p.fromArray(h.g, 0); x.raiz.q.fromArray(h.g, 3); x.boca = h.b; x.animo = h.e; }
+      x.pinta(dt, e?.boca === 'GATILLO' && !viendo);
+      x.mesh.visible = !x.raiz.nuevo || !!h;
+      if (m.a && String(m.a) === String(id)) cerca = x;
+    }
+    this.aro.visible = !!cerca;
+    if (cerca) { this.g.worldToLocal(this.sitio(cerca, this.aro.position)); this.aro.position.y = 0.004; }
+    const fresco = !!this.e && ahora - this.tE < 1500;
+    this.carteles(fresco, Object.keys(this.munecos).length);
+    this.monitorea(fresco);
+  }
+  dejarDeVer() {
+    if (!this.on) return;
+    this.on = false;
+    this.g.visible = false;
+    for (const [id, m] of Object.entries(this.munecos)) { m.tirar(); delete this.munecos[id]; }
+    this.e = null;
+    this.alVer(null);
   }
 
   // Dónde está cada mando de verdad y qué dedos aprietas, en las medidas de Blender: es la mano del vídeo.
@@ -464,6 +543,7 @@ export class Teatro {
     let txt = '', sub = '', color = '#23202b';
     if (!this.canal.abierto) [txt, sub] = this.canal.fallos > 2 ? ['No encuentro el Mac', 'Abre La Plastilina en el Mac (si estaba abierta, ciérrala y ábrela)'] : ['Buscando el Mac…', ''];
     else if (!this.canal.blender) [txt, sub] = ['Falta Blender', 'Ábrelo en el Mac con tu marioneta'];
+    else if (!cuantos && this.espejo) txt = 'Trayendo el muñeco…';
     else if (!cuantos) [txt, sub] = ['No hay marioneta', 'En Blender: Plastilina › Marioneta › Hacer marioneta'];
     else if (!e) [txt, sub] = ['Blender está ocupado…', 'Vuelve enseguida'];
     else if (e.cu) [txt, color] = [String(e.cu), '#f2a51e'];

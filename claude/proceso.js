@@ -53,7 +53,10 @@ export function createProceso({ renderer, scene, camera, webcam, que }) {
   const ver = (o, v) => { if (o && o.visible !== v) { tocados.push([o, o.visible]); o.visible = v; } };
   const limpiar = (abajo) => {
     const menus = abajo && p.menus;
-    for (const o of scene.children) if (!o.isLight && o !== que.model && o !== que.avatar && !(menus && que.menus.includes(o))) ver(o, false);
+    const te = que.teatro?.on ? que.teatro : null;
+    // del teatro: arriba solo el muñeco, en tu mano; abajo también el escenario
+    if (te) for (const o of te.g.children) if (o !== te.bl && !o.isLight && !(abajo && (menus || (o.geometry && !o.material.map && o !== te.aro)))) ver(o, false);
+    for (const o of scene.children) if (!o.isLight && o !== que.model && o !== que.avatar && o !== te?.g && !(menus && que.menus.includes(o))) ver(o, false);
     for (const o of que.model.children) if (o !== que.spinner && !que.cursor.includes(o) && !(menus && que.guias.includes(o))) ver(o, false);
     for (const o of que.avatar.children) {
       if (que.mandos.includes(o)) { if (!abajo && !webcam.showCtrls) ver(o, false); }

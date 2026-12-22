@@ -600,7 +600,7 @@ export function createWebcam(ctx) {
       beep(880, 0.25);
       const fine = c && c.error < 0.04 * h && c.good > 0.5;
       const sola = rig.solo && fine && c.error < 0.015 * h;
-      notify(sola ? 'Cámara lista' : 'Listo: mira el Mac', null, true);
+      notify(sola ? 'Cámara lista' : rig.solo && !fine ? 'No cuadra: más luz, y pulsa Calibrar para repetir' : 'Listo: mira el Mac', null, true);
       console.info('calibración', { muestras: samples.length, poses: poses.length, ...(c || {}) });
       if (fine) {
         good = c;
