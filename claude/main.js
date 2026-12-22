@@ -7150,7 +7150,7 @@ const specRay = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THR
 specRay.frustumCulled = false;
 specRay.visible = false;
 avatar.add(specRay);
-// Grabar proceso: la cámara arriba y lo que ves en las gafas abajo; ver proceso.js.
+// Grabar proceso: tú con el barro o el muñeco (y, si se pide, abajo lo que ves en las gafas); ver proceso.js.
 const proceso = SPECTATOR ? createProceso({ renderer, scene, camera, webcam, que: { model, spinner, avatar, teatro, cursor: [cursor, ...cursorCopies],
   mandos: [...handMeshes, specRigs.left.group, specRigs.right.group, specHands.left.group, specHands.right.group],
   menus: [specPanel, specRay, flower.group], guias: [symFrame, refRoot] } }) : null;
@@ -7161,7 +7161,7 @@ async function setProceso(on) {
   if (webcam.rec) { toast('Para la grabación antes de cambiar de vista'); return false; }
   if (on) {
     proceso.antes = { vertical: spec.vertical, showCtrls: webcam.showCtrls };
-    webcam.aspecto = ASPECTO_CAM;
+    webcam.aspecto = proceso.partido ? ASPECTO_CAM : 9 / 16;
     webcam.sufijo = '_proceso';
     webcam.solo = true;
     webcam.showCtrls = false; // tus mandos de verdad ya salen en el vídeo
@@ -7420,6 +7420,7 @@ function spectatorFrame(dt) {
     const d = webcam.delayed();
     if (d) applyPose(d);
     webcam.applyCamera();
+    webcam.vigila();
     webcam.followPose(d, dt);
     if (proceso.on) proceso.mirar(d, dt);
     teatro.frameEspejo(d, dt);
@@ -7471,6 +7472,16 @@ if (SPECTATOR) {
     try { v = +(await (await fetch(API + '/api/live/version', { cache: 'no-store' })).text()) || 0; } catch {}
     if (v >= 3) teatro.mirar(); else setTimeout(oirTeatro, 5000);
   })();
+  try { proceso.partido = localStorage.getItem('plastilinaPartido') === '1'; } catch {}
+  $('procPartido').checked = proceso.partido;
+  document.body.classList.toggle('partido', proceso.partido);
+  $('procPartido').onchange = (e) => {
+    if (webcam.rec) { e.target.checked = proceso.partido; toast('Para la grabación antes de cambiar de vista'); return; }
+    proceso.partido = e.target.checked;
+    try { localStorage.setItem('plastilinaPartido', +proceso.partido); } catch {}
+    document.body.classList.toggle('partido', proceso.partido);
+    if (proceso.on) { webcam.aspecto = proceso.partido ? ASPECTO_CAM : 9 / 16; proceso.reiniciar(); webcam.layout(); }
+  };
   $('procMenus').onchange = (e) => { proceso.menus = e.target.checked; };
   setInterval(() => {
     const viva = spec.lastPose && performance.now() - spec.lastPose.tp < 4000, x = ritmo.tarde, s = (x / 1000).toFixed(1).replace('.', ',');

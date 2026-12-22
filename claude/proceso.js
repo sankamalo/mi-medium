@@ -1,6 +1,6 @@
 // Grabar proceso (solo en el espejo del Mac): el vídeo vertical para enseñar cómo se esculpe.
-//   Arriba: tú, grabado por la cámara, con el barro puesto encima en su sitio (ver camara.js).
-//   Abajo:  lo que ves tú dentro de las gafas, sobre un fondo limpio.
+//   Tú, grabado por la cámara, con el barro o el muñeco puesto encima en su sitio (ver camara.js).
+//   Si se pide (p.partido), eso va arriba y abajo lo que ves tú dentro de las gafas, sobre un fondo limpio.
 // Sin menús ni guías: solo el barro, los mandos y la bola del pincel. Las dos mitades salen de la
 // misma pose, ya retrasada para casar con la cámara, así que van siempre a la vez.
 import * as THREE from 'three';
@@ -20,7 +20,7 @@ export function createProceso({ renderer, scene, camera, webcam, que }) {
   const fondo = new THREE.CanvasTexture(cielo);
   fondo.colorSpace = THREE.SRGBColorSpace;
 
-  const p = { on: false, menus: false };
+  const p = { on: false, menus: false, partido: false };
   const pos = new THREE.Vector3(), q = new THREE.Quaternion();
   let puesta = false;
   // Desde tus ojos, suavizado: en vídeo los temblores del cuello marean. Y como al esculpir bajas la
@@ -72,9 +72,23 @@ export function createProceso({ renderer, scene, camera, webcam, que }) {
     for (const [o, v] of tocados) o.visible = v;
     tocados.length = 0;
   };
+  // Entero: solo la cámara. También en la vista Webcam con el teatro: ni escenario, ni carteles, ni el
+  // monitor (que desde la cámara se ve por detrás, como un cuadrado negro).
+  const entero = () => {
+    const antes = scene.background;
+    limpiar(false);
+    scene.background = webcam.fondo();
+    renderer.render(scene, camera);
+    for (const [o, v] of tocados) o.visible = v;
+    tocados.length = 0;
+    scene.background = antes;
+    return true;
+  };
   // Devuelve false si no le toca dibujar (calibrando se ve el vídeo entero, como siempre).
   p.pintar = () => {
-    if (!p.on || !webcam.active || webcam.calibrating) return false;
+    if (!webcam.active || webcam.calibrating) return false;
+    if (!p.on) return que.teatro?.on ? entero() : false;
+    if (!p.partido) return entero();
     const antes = scene.background;
     renderer.setScissorTest(true);
     try {

@@ -97,8 +97,8 @@
     #procBtn { width: 100%; margin-top: 10px; padding: 12px; font-size: 16px; background-color: var(--red); color: var(--ink); }
     #procBtn.on { background-color: var(--yellow); }
     #spec #procInfo { margin-top: 6px; }
-    #procOpts { display: none; }
-    body.proceso #procOpts { display: flex; }
+    #procOpts, .procOpt { display: none; }
+    body.proceso .procOpt, body.proceso.partido #procOpts { display: flex; }
     body.proceso #procInfo, body.proceso #specBg, body.proceso #fmtRow { display: none; }
     #spec select { width: 100%; margin-top: 8px; }
     #camSec input[type=range] { flex: 1; }
@@ -417,7 +417,8 @@
       <button data-lang="es">Español</button><button data-lang="en">English</button><button data-lang="th">ไทย</button>
     </div></div>
     <button id="procBtn" title="5">● Grabar proceso</button>
-    <small id="procInfo">Tú arriba, con el barro en las manos, y lo que ves en las gafas abajo.</small>
+    <small id="procInfo">Tú, con el barro o el muñeco en las manos.</small>
+    <label class="check procOpt"><input type="checkbox" id="procPartido"> Partir: abajo, lo que veo en las gafas</label>
     <label class="check" id="procOpts"><input type="checkbox" id="procMenus"> Que abajo se vean los menús</label>
     <div class="row">
       <button data-view="gafas" title="1">Tus ojos</button>

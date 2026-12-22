@@ -344,6 +344,7 @@ export function createWebcam(ctx) {
     rig.texture.colorSpace = THREE.SRGBColorSpace;
     rig.active = true;
     guardaCuadros();
+    olvida();
     rig.calib = store.get('plastilinaCam', {})[rig.label] || null;
     if (rig.calib && (rig.calib.w !== video.videoWidth || rig.calib.h !== video.videoHeight || rig.calib.fov > FOV_MAX)) rig.calib = null; // la última condición: calibraciones antiguas absurdas
     if (!rig.calib) toast('Cámara lista. Pulsa "Calibrar" para encajar la escultura con el vídeo', 5000);
@@ -461,14 +462,48 @@ export function createWebcam(ctx) {
   // (cabecear no mueve el plano) y con suavidad.
   const FOLLOW_ZONE = 0.06, FOLLOW_TIME = 0.5; // fracción del ancho del recorte, segundos
   const HAND_MOVE = 0.05, HAND_IDLE = 4000; // un mando cuenta si se ha movido 5 cm en los últimos 4 s
-  const HEAD_MARGIN = 0.35; // el casco nunca a más de esto del centro (fracción del recorte)
+  const HEAD_MARGIN = 0.2; // el casco nunca a más de esto del centro (fracción del recorte)
+  // ¿Sigue la cámara donde se calibró? Cada poco se buscan las manos en la imagen y se comparan con donde
+  // dicen las gafas. Si no casan, se avisa; y mientras, el plano sigue a las manos que se ven.
+  const VIGILA = 500, LEJOS = 0.2; // ms; fracción del alto del vídeo
+  let tVigila = 0, listo = false, cargando = null, porVer = [], fallos = [], centroManos = null;
+  rig.desviada = false;
+  const olvida = () => { porVer = []; fallos = []; centroManos = null; rig.desviada = false; };
+  rig.vigila = () => {
+    const ahora = performance.now();
+    if (!rig.active || rig.calibrating || ahora - tVigila < VIGILA) return;
+    tVigila = ahora;
+    const sinCalibrar = !rig.calib || rig.desviada, ult = rig.poses.at(-1);
+    if (rig.rec && (!sinCalibrar || !listo)) return; // grabando no se gasta en mirar
+    if (!ult || ahora - ult.t > 4000 || !ult.m.hands.some(Boolean)) return;
+    if (!rig.detector && !listo) { cargando = cargando || loadHands().then(() => { listo = true; }, () => { tVigila = Infinity; }); return; }
+    const [w, h] = rig.size(), seen = (rig.detector || detectHands)(video);
+    if (seen.length === 2) centroManos = { t: ahora, u: (seen[0].x + seen[1].x) / 2 * w };
+    if (!rig.calib) return;
+    if (seen.length) porVer.push({ t: ahora - rig.delay, seen });
+    camera.updateMatrixWorld();
+    const f = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    while (porVer.length && porVer[0].t < ult.t) { // la pose de ese momento ya ha llegado
+      const s = porVer.shift(), P = rig.poseAt(s.t);
+      const M = (P?.hands || []).filter(Boolean).map((q) => { pv.fromArray(q, 0).applyMatrix4(camera.matrixWorldInverse); return pv.z > -0.05 ? null : [w / 2 + f * pv.x / -pv.z, h / 2 - f * pv.y / -pv.z]; });
+      if (!M.length) continue;
+      for (const o of s.seen) fallos.push(Math.min(...M.map((m) => (m ? Math.hypot(m[0] - o.x * w, m[1] - o.y * h) / h : 9))));
+    }
+    if (fallos.length > 24) fallos.splice(0, fallos.length - 24);
+    if (fallos.length < 14) return;
+    const mal = median(fallos) > LEJOS;
+    if (mal && !rig.desviada) { toast('La cámara se ha movido: pulsa Calibrar', 8000); rig.avisa?.('La cámara se ha movido: pulsa Calibrar'); }
+    rig.desviada = mal;
+  };
   const pv = new THREE.Vector3();
   const handState = [{ at: null, t: -Infinity }, { at: null, t: -Infinity }];
   let followGoal = null;
   rig.followPose = (pose, dt) => {
-    if (!rig.follow || !rig.vertical || rig.calibrating || !rig.calib || !pose) return;
+    if (!rig.follow || !rig.vertical || rig.calibrating) return;
     const [w, h] = rig.size(), { cw } = rig.trozo();
     if (w - cw < 1) return;
+    if (!rig.calib || rig.desviada) { if (centroManos) lleva(centroManos.u, w, cw, dt); return; }
+    if (!pose) return;
     camera.updateMatrixWorld();
     const f = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
     const column = (a) => { // columna del vídeo donde cae un punto
@@ -494,6 +529,9 @@ export function createWebcam(ctx) {
       if (u) { sum += u; n++; }
     }
     const target = THREE.MathUtils.clamp(sum / n, head - cw * HEAD_MARGIN, head + cw * HEAD_MARGIN);
+    lleva(target, w, cw, dt);
+  };
+  const lleva = (target, w, cw, dt) => {
     const center = (w - cw) * rig.cropX + cw / 2, zone = cw * FOLLOW_ZONE;
     if (followGoal === null) followGoal = center;
     if (target > followGoal + zone) followGoal = target - zone;
@@ -513,6 +551,7 @@ export function createWebcam(ctx) {
   };
 
   rig.save = () => {
+    olvida();
     const all = store.get('plastilinaCam', {});
     all[rig.label] = rig.calib;
     store.set('plastilinaCam', all);
